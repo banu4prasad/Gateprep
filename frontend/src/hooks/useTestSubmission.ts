@@ -4,8 +4,43 @@ import { getApiErrorDetail } from '@/lib/apiError'
 import { exitFullscreenBestEffort } from '@/utils/fullscreen'
 import { testAPI } from '../api/api'
 import type { RefObject } from 'react'
-import type { TestQuestion } from '@/types/api'
+import type { PracticeResult, TestQuestion } from '@/types/api'
 type AttemptRefValue = { id: string | number }
+
+const PRACTICE_RESULT_KEY_PREFIX = 'practice-result:'
+
+function persistPracticeResult(
+  resultId: string | number,
+  result: PracticeResult['result'],
+): void {
+  const key = `${PRACTICE_RESULT_KEY_PREFIX}${resultId}`
+  let serialized: string
+  try {
+    serialized = JSON.stringify(result)
+  } catch {
+    return
+  }
+
+  try {
+    sessionStorage.setItem(key, serialized)
+  } catch {
+    try {
+      const oldKeys: string[] = []
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const existingKey = sessionStorage.key(i)
+        if (existingKey?.startsWith(PRACTICE_RESULT_KEY_PREFIX)) {
+          oldKeys.push(existingKey)
+        }
+      }
+      for (const oldKey of oldKeys) {
+        sessionStorage.removeItem(oldKey)
+      }
+      sessionStorage.setItem(key, serialized)
+    } catch {
+      // Swallow storage quota/private-mode errors; result is still passed via router state.
+    }
+  }
+}
 
 export interface TestSubmissionParams {
   isPreview: boolean
@@ -93,7 +128,7 @@ export default function useTestSubmission({
       if (res.data?.persisted === false && res.data?.result) {
         const result = res.data.result
         const resultId = result.client_result_id || result.attempt_id || res.data.id
-        sessionStorage.setItem(`practice-result:${resultId}`, JSON.stringify(result))
+        persistPracticeResult(resultId, result)
         navigate(`/results/${resultId}`, { state: { result } })
         return
       }

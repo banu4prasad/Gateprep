@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import toast from 'react-hot-toast'
 import { testAPI } from '../api/api'
 import useTestSubmission from './useTestSubmission'
-import type { ApiResponse, SubmitResult } from '@/types/api'
+import type { ApiResponse, PracticeResult, SubmitResult } from '@/types/api'
 import type { TestQuestion } from '@/types/api'
 import type { TestSubmissionParams } from './useTestSubmission'
 
@@ -44,8 +44,40 @@ function createOptions(overrides: Partial<TestSubmissionParams> = {}): TestSubmi
 const missingTestIds: Array<TestSubmissionParams['testIdRef']['current']> = [undefined, '']
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.clearAllMocks()
+  sessionStorage.clear()
 })
+
+function createPracticeResult(id = 'practice-3'): PracticeResult {
+  return {
+    id,
+    persisted: false,
+    result: {
+      answers: [],
+      attempt_id: id,
+      attempt_number: 2,
+      attempts_remaining: 4,
+      client_result_id: id,
+      correct: 0,
+      counts_for_leaderboard: false,
+      incorrect: 0,
+      max_attempts: 6,
+      percentage: 0,
+      persisted: false,
+      rank: null,
+      score: 0,
+      skipped: 0,
+      submitted_at: '2026-01-01T10:00:00Z',
+      tab_violations: 0,
+      test_id: 7,
+      test_title: 'Practice Test',
+      topper: null,
+      total_marks: 10,
+      total_participants: 1,
+    },
+  }
+}
 
 describe('useTestSubmission NAT answers', () => {
   it('commits the active NAT answer before building the submit payload', async () => {
@@ -171,5 +203,60 @@ describe('useTestSubmission NAT answers', () => {
     expect(toast.error).toHaveBeenCalledWith('Submit failed. Please try again.')
     expect(result.current.submitting).toBe(false)
     expect(result.current.submitLockRef.current).toBe(false)
+  })
+
+  it('navigates to practice results with state and no error toast when sessionStorage.setItem throws', async () => {
+    const practiceData = createPracticeResult()
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(practiceData))
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    })
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('Test submitted successfully!')
+    expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
+      state: { result: practiceData.result },
+    })
+    expect(setItemSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('removes older practice-result keys and retries sessionStorage.setItem once on failure', async () => {
+    sessionStorage.setItem('practice-result:old-1', '{"stale":true}')
+    sessionStorage.setItem('unrelated-key', 'keep')
+    const practiceData = createPracticeResult()
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(practiceData))
+
+    const originalSetItem = Storage.prototype.setItem
+    let calls = 0
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      calls += 1
+      if (calls === 1) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      originalSetItem.call(this, key, value)
+    })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(sessionStorage.getItem('practice-result:old-1')).toBeNull()
+    expect(sessionStorage.getItem('unrelated-key')).toBe('keep')
+    expect(sessionStorage.getItem('practice-result:practice-3')).toBe(
+      JSON.stringify(practiceData.result),
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
+      state: { result: practiceData.result },
+    })
   })
 })
