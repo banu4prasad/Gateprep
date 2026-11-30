@@ -11,6 +11,7 @@ export interface TestAutosaveParams {
   timingsRef: RefObject<Record<number, number>>
   attemptRef: RefObject<AttemptRefValue | null>
   testIdRef: RefObject<string | number | undefined>
+  submitLockRef: RefObject<boolean>
 }
 export interface TestAutosaveResult {
   autoSaveRef: RefObject<ReturnType<typeof setInterval> | null>
@@ -22,12 +23,14 @@ export default function useTestAutosave({
   timingsRef,
   attemptRef,
   testIdRef,
+  submitLockRef,
 }: TestAutosaveParams): TestAutosaveResult {
   const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
     if (!attempt || isPreview) return
     autoSaveRef.current = setInterval(() => {
+      if (submitLockRef.current) return
       const testId = testIdRef.current
       const attemptId = attemptRef.current?.id
       if (
@@ -47,7 +50,7 @@ export default function useTestAutosave({
     return () => {
       if (autoSaveRef.current) clearInterval(autoSaveRef.current)
     }
-  }, [attempt, isPreview, answersRef, timingsRef, attemptRef, testIdRef])
+  }, [attempt, isPreview, answersRef, timingsRef, attemptRef, testIdRef, submitLockRef])
 
   return { autoSaveRef }
 }

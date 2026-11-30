@@ -113,7 +113,7 @@ export default function useTestAnswerState({
   }, [currentQuestion, answersRef])
 
   const commitNAT = useCallback(() => {
-    if (!currentQuestion) return
+    if (!currentQuestion || currentQuestion.question_type !== 'nat') return
     const value = natInputRef.current.trim()
     const updated = { ...answersRef.current }
     if (value) updated[currentQuestion.id] = value

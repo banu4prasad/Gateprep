@@ -1,10 +1,11 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { AxiosHeaders } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import toast from 'react-hot-toast'
+import { exitFullscreenBestEffort } from '@/utils/fullscreen'
 import { testAPI } from '../api/api'
 import useTestSubmission from './useTestSubmission'
-import type { ApiResponse, SubmitResult } from '@/types/api'
+import type { ApiResponse, PracticeResult, SubmitResult } from '@/types/api'
 import type { TestQuestion } from '@/types/api'
 import type { TestSubmissionParams } from './useTestSubmission'
 
@@ -13,7 +14,11 @@ vi.mock('../api/api', () => ({
 }))
 
 vi.mock('react-hot-toast', () => ({
-  default: { success: vi.fn(), error: vi.fn(), mock: vi.fn() },
+  default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
+}))
+
+vi.mock('@/utils/fullscreen', () => ({
+  exitFullscreenBestEffort: vi.fn(),
 }))
 
 function apiResponse<T>(data: T): ApiResponse<T> {
@@ -35,7 +40,7 @@ function createOptions(overrides: Partial<TestSubmissionParams> = {}): TestSubmi
     questionsRef: { current: [] },
     timingsRef: { current: {} },
     testIdRef: { current: 7 },
-    autoSaveRef: { current: null },
+    submitLockRef: { current: false },
     commitNAT: vi.fn(),
     ...overrides,
   }
@@ -44,8 +49,56 @@ function createOptions(overrides: Partial<TestSubmissionParams> = {}): TestSubmi
 const missingTestIds: Array<TestSubmissionParams['testIdRef']['current']> = [undefined, '']
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.clearAllMocks()
+  sessionStorage.clear()
 })
+
+function createPersistedResult(id = 9): SubmitResult {
+  return {
+    id,
+    test_id: 7,
+    status: 'submitted',
+    started_at: null,
+    submitted_at: '2026-01-01T10:00:00Z',
+    score: 1,
+    total_marks: 1,
+    tab_violations: 0,
+    fullscreen_violations: 0,
+    persisted: true,
+  }
+}
+
+function createPracticeResult(id = 'practice-3'): PracticeResult {
+  return {
+    id,
+    persisted: false,
+    result: {
+      answers: [],
+      attempt_id: id,
+      attempt_number: 2,
+      attempts_remaining: 4,
+      client_result_id: id,
+      correct: 0,
+      counts_for_leaderboard: false,
+      incorrect: 0,
+      max_attempts: 6,
+      percentage: 0,
+      persisted: false,
+      rank: null,
+      score: 0,
+      skipped: 0,
+      submitted_at: '2026-01-01T10:00:00Z',
+      tab_violations: 0,
+      test_id: 7,
+      test_title: 'Practice Test',
+      topper: null,
+      total_marks: 10,
+      total_participants: 1,
+    },
+  }
+}
 
 describe('useTestSubmission NAT answers', () => {
   it('commits the active NAT answer before building the submit payload', async () => {
@@ -89,7 +142,7 @@ describe('useTestSubmission NAT answers', () => {
       },
       timingsRef: { current: {} },
       testIdRef: { current: 7 },
-      autoSaveRef: { current: null },
+      submitLockRef: { current: false },
       commitNAT,
     }))
 
@@ -171,5 +224,322 @@ describe('useTestSubmission NAT answers', () => {
     expect(toast.error).toHaveBeenCalledWith('Submit failed. Please try again.')
     expect(result.current.submitting).toBe(false)
     expect(result.current.submitLockRef.current).toBe(false)
+  })
+
+  it('navigates to practice results with state and no error toast when sessionStorage.setItem throws', async () => {
+    const practiceData = createPracticeResult()
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(practiceData))
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    })
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('Test submitted successfully!')
+    expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
+      state: { result: practiceData.result },
+      replace: true,
+    })
+    expect(setItemSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('removes older practice-result keys and retries sessionStorage.setItem once on failure', async () => {
+    sessionStorage.setItem('practice-result:old-1', '{"stale":true}')
+    sessionStorage.setItem('unrelated-key', 'keep')
+    const practiceData = createPracticeResult()
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(practiceData))
+
+    const originalSetItem = Storage.prototype.setItem
+    let calls = 0
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      calls += 1
+      if (calls === 1) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      originalSetItem.call(this, key, value)
+    })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(sessionStorage.getItem('practice-result:old-1')).toBeNull()
+    expect(sessionStorage.getItem('unrelated-key')).toBe('keep')
+    expect(sessionStorage.getItem('practice-result:practice-3')).toBe(
+      JSON.stringify(practiceData.result),
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
+      state: { result: practiceData.result },
+      replace: true,
+    })
+  })
+
+  it('does not call exitFullscreenBestEffort when submit fails', async () => {
+    vi.mocked(testAPI.submitTest).mockRejectedValueOnce(new Error('network error'))
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(exitFullscreenBestEffort).not.toHaveBeenCalled()
+  })
+
+  it('calls exitFullscreenBestEffort only after submitTest succeeds', async () => {
+    let resolveSubmit!: (value: ApiResponse<SubmitResult>) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise(resolve => { resolveSubmit = resolve }),
+    )
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit()
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledOnce()
+    expect(exitFullscreenBestEffort).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSubmit(apiResponse({
+        id: 9,
+        test_id: 7,
+        status: 'submitted',
+        started_at: null,
+        submitted_at: '2026-01-01T10:00:00Z',
+        score: 1,
+        total_marks: 1,
+        tab_violations: 0,
+        fullscreen_violations: 0,
+        persisted: true,
+      }))
+    })
+
+    await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true }))
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+  })
+
+  it('retries auto-submit on 502 and succeeds on the second attempt', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(2)
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('Time up! Auto-submitted.', { duration: 5000 })
+    expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true })
+  })
+
+  it('stops auto-submit after 3 failed 502 attempts, shows error toast, and releases lock', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockRejectedValueOnce({ response: { status: 502 } })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(3)
+    expect(exitFullscreenBestEffort).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Submit failed. Please try again.')
+    expect(options.navigate).not.toHaveBeenCalled()
+    expect(result.current.submitLockRef.current).toBe(false)
+    expect(result.current.submitting).toBe(false)
+  })
+
+  it('does not retry manual submit on 502', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest).mockRejectedValueOnce({ response: { status: 502 } })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit(false))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('Submit failed. Please try again.')
+    expect(result.current.submitLockRef.current).toBe(false)
+    expect(result.current.submitting).toBe(false)
+  })
+
+  it('treats 400 "Already submitted" after a 504 as success and navigates to results with replace', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 504 } })
+      .mockRejectedValueOnce({
+        response: { status: 400, data: { detail: 'Already submitted' } },
+      })
+
+    const options = createOptions({ attemptRef: { current: { id: 42 } } })
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(2)
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('Time up! Auto-submitted.', { duration: 5000 })
+    expect(options.navigate).toHaveBeenCalledWith('/results/42', { replace: true })
+  })
+
+  it('shows error and does not retry when a practice attempt returns 404 after a 504', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 504 } })
+      .mockRejectedValueOnce({
+        response: { status: 404, data: { detail: 'Attempt not found' } },
+      })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(2)
+    expect(toast.error).toHaveBeenCalledWith('Attempt not found')
+    expect(options.navigate).not.toHaveBeenCalled()
+    expect(result.current.submitLockRef.current).toBe(false)
+    expect(result.current.submitting).toBe(false)
+  })
+
+  it('retries auto-submit on network error and 408 before succeeding', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockRejectedValueOnce({ response: { status: 408 } })
+      .mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(3)
+    expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true })
+  })
+
+  it('does not retry auto-submit on non-retryable 400 error on the first attempt', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest).mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'Already submitted' } },
+    })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit(true))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('Already submitted')
+    expect(options.navigate).not.toHaveBeenCalled()
+    expect(result.current.submitLockRef.current).toBe(false)
+  })
+
+  it('navigates to admin test detail with replace in preview mode', async () => {
+    const options = createOptions({ isPreview: true, testIdRef: { current: 15 } })
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(testAPI.submitTest).not.toHaveBeenCalled()
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+    expect(toast.success).toHaveBeenCalledWith('Preview submitted successfully! (No data saved)')
+    expect(options.navigate).toHaveBeenCalledWith('/admin/tests/15', { replace: true })
+  })
+
+  it('closes the confirm modal when auto-submit starts', async () => {
+    let resolveSubmit!: (value: ApiResponse<SubmitResult>) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise(resolve => { resolveSubmit = resolve }),
+    )
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => result.current.setShowConfirm(true))
+    expect(result.current.showConfirm).toBe(true)
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+
+    expect(result.current.showConfirm).toBe(false)
+
+    await act(async () => {
+      resolveSubmit(apiResponse(createPersistedResult(9)))
+    })
+    await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true }))
+  })
+
+  it('keeps the confirm modal open during manual submit and after failure', async () => {
+    let rejectSubmit!: (err: unknown) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectSubmit = reject }),
+    )
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => result.current.setShowConfirm(true))
+    act(() => {
+      result.current.doSubmit(false)
+    })
+
+    expect(result.current.submitting).toBe(true)
+    expect(result.current.showConfirm).toBe(true)
+
+    await act(async () => {
+      rejectSubmit(new Error('network error'))
+    })
+    await waitFor(() => expect(result.current.submitting).toBe(false))
+
+    expect(result.current.showConfirm).toBe(true)
   })
 })

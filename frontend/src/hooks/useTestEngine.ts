@@ -81,7 +81,6 @@ export default function useTestEngine(): TestEngineResult {
 
   // --- shared refs (owned by orchestrator, passed to sub-hooks) ---
   const submitLockRef = useRef(false)
-  const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const tabViolRef = useRef(0)
   const fsViolRef = useRef(0)
   const attemptRef = useRef<LifecycleAttempt | null>(null)
@@ -206,16 +205,15 @@ export default function useTestEngine(): TestEngineResult {
   useEffect(() => { timingsRef.current = timings }, [timings])
 
   // --- autosave ---
-  const { autoSaveRef: autoSaveHookRef } = useTestAutosave({
+  useTestAutosave({
     attempt,
     isPreview,
     answersRef,
     timingsRef,
     attemptRef,
     testIdRef,
+    submitLockRef,
   })
-
-  useEffect(() => { autoSaveRef.current = autoSaveHookRef.current }, [autoSaveHookRef])
 
   // --- submission ---
   const submission = useTestSubmission({
@@ -226,7 +224,7 @@ export default function useTestEngine(): TestEngineResult {
     questionsRef,
     timingsRef,
     testIdRef,
-    autoSaveRef,
+    submitLockRef,
     commitNAT,
   })
 
@@ -238,8 +236,6 @@ export default function useTestEngine(): TestEngineResult {
     doSubmitRef,
     handleTimerExpire,
   } = submission
-
-  useEffect(() => { submitLockRef.current = submission.submitLockRef.current }, [submission.submitLockRef])
 
   // --- anti-cheat ---
   useAntiCheat({

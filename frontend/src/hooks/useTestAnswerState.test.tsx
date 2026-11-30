@@ -107,4 +107,28 @@ describe('useTestAnswerState NAT answers', () => {
     expect(result.current.notAnswered).toBe(1)
     expect(result.current.notVisited).toBe(0)
   })
+
+  it('leaves an MCQ answer intact when commitNAT runs with an empty natInput', () => {
+    const { result } = renderHook(() => useTestNavigationState())
+
+    act(() => result.current.setCurrent(1))
+    act(() => result.current.setMCQ('A'))
+    act(() => result.current.commitNAT())
+
+    expect(result.current.answers[2]).toBe('A')
+    expect(result.current.answersRef.current[2]).toBe('A')
+  })
+
+  it('leaves an MCQ answer intact when commitNAT runs with a stale NAT value from a previous question', () => {
+    const { result } = renderHook(() => useTestNavigationState())
+
+    act(() => result.current.updateNatInput('42'))
+    act(() => result.current.saveAndNext())
+    act(() => result.current.setMCQ('B'))
+    act(() => result.current.commitNAT())
+
+    expect(result.current.answers[1]).toBe('42')
+    expect(result.current.answers[2]).toBe('B')
+    expect(result.current.answersRef.current[2]).toBe('B')
+  })
 })

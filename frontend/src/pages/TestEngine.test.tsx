@@ -336,6 +336,32 @@ describe('TestEngine page flow', () => {
     expect(testAPI.saveAnswers).toHaveBeenCalledExactlyOnceWith('7', 31, [])
   })
 
+  it('skips autosave ticks while a submit request is in flight and resumes if submit fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let rejectSubmit!: (err: unknown) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectSubmit = reject }),
+    )
+    renderPage()
+    await beginExam()
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Submit Test|Submit/ })[0])
+    fireEvent.click(screen.getByRole('button', { name: /^Submit$/ }))
+
+    expect(testAPI.submitTest).toHaveBeenCalledOnce()
+
+    act(() => vi.advanceTimersByTime(30000))
+    expect(testAPI.saveAnswers).not.toHaveBeenCalled()
+
+    await act(async () => {
+      rejectSubmit(new Error('Network error'))
+    })
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+
+    act(() => vi.advanceTimersByTime(30000))
+    expect(testAPI.saveAnswers).toHaveBeenCalledOnce()
+  })
+
   it('toggles scientific calculator from the icon button and does not render subject tabs in header', async () => {
     renderPage()
     await beginExam()
