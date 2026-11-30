@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useLayoutEffect } from 'react'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,8 @@ vi.mock('./api/client', () => ({
 
 function LocationRecorder({ historyLog }: { historyLog: string[] }) {
   const location = useLocation()
-  useEffect(() => {
+  // Record synchronously in layout phase so waitFor MutationObserver callbacks never observe a DOM commit before the location entry is logged.
+  useLayoutEffect(() => {
     const full = `${location.pathname}${location.search}`
     if (historyLog[historyLog.length - 1] !== full) {
       historyLog.push(full)
@@ -157,7 +158,10 @@ describe('App routing, auth guard loading, and 404 handling', () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: /^Hello,/ })).toBeInTheDocument())
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^Hello,/ })).toBeInTheDocument()
+      expect(historyLog[historyLog.length - 1]).toBe('/dashboard')
+    })
     expect(historyLog).toEqual(['/', '/dashboard'])
     expect(historyLog).not.toContain('/login')
   })
@@ -181,7 +185,10 @@ describe('App routing, auth guard loading, and 404 handling', () => {
     expect(historyLog).toEqual(['/'])
 
     deferred.reject(new Error('Unauthorized'))
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument())
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+      expect(historyLog[historyLog.length - 1]).toBe('/login')
+    })
     expect(historyLog).toEqual(['/', '/login'])
   })
 
