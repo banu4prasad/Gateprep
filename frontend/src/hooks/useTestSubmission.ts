@@ -134,7 +134,7 @@ export default function useTestSubmission({
       else toast.success('Preview submitted successfully! (No data saved)')
       submitLockRef.current = false
       setSubmitting(false)
-      navigate(`/admin/tests/${testIdRef.current}`)
+      navigate(`/admin/tests/${testIdRef.current}`, { replace: true })
       return
     }
 
@@ -179,11 +179,11 @@ export default function useTestSubmission({
           const result = res.data.result
           const resultId = result.client_result_id || result.attempt_id || res.data.id
           persistPracticeResult(resultId, result)
-          navigate(`/results/${resultId}`, { state: { result } })
+          navigate(`/results/${resultId}`, { state: { result }, replace: true })
           return
         }
 
-        navigate(`/results/${res.data.id}`)
+        navigate(`/results/${res.data.id}`, { replace: true })
         return
       } catch (err) {
         if (!mountedRef.current) return

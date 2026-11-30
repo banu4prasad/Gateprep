@@ -241,6 +241,7 @@ describe('useTestSubmission NAT answers', () => {
     expect(toast.success).toHaveBeenCalledWith('Test submitted successfully!')
     expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
       state: { result: practiceData.result },
+      replace: true,
     })
     expect(setItemSpy).toHaveBeenCalledTimes(2)
   })
@@ -278,6 +279,7 @@ describe('useTestSubmission NAT answers', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
       state: { result: practiceData.result },
+      replace: true,
     })
   })
 
@@ -321,7 +323,7 @@ describe('useTestSubmission NAT answers', () => {
       }))
     })
 
-    await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9'))
+    await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true }))
     expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
   })
 
@@ -345,7 +347,7 @@ describe('useTestSubmission NAT answers', () => {
     expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast).toHaveBeenCalledWith('Time up! Auto-submitted.', { duration: 5000 })
-    expect(options.navigate).toHaveBeenCalledWith('/results/9')
+    expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true })
   })
 
   it('stops auto-submit after 3 failed 502 attempts, shows error toast, and releases lock', async () => {
@@ -459,7 +461,7 @@ describe('useTestSubmission NAT answers', () => {
     })
 
     expect(testAPI.submitTest).toHaveBeenCalledTimes(3)
-    expect(options.navigate).toHaveBeenCalledWith('/results/9')
+    expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true })
   })
 
   it('does not retry auto-submit on non-retryable 400 error on the first attempt', async () => {
@@ -480,5 +482,17 @@ describe('useTestSubmission NAT answers', () => {
     expect(toast.error).toHaveBeenCalledWith('Already submitted')
     expect(options.navigate).not.toHaveBeenCalled()
     expect(result.current.submitLockRef.current).toBe(false)
+  })
+
+  it('navigates to admin test detail with replace in preview mode', async () => {
+    const options = createOptions({ isPreview: true, testIdRef: { current: 15 } })
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(testAPI.submitTest).not.toHaveBeenCalled()
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+    expect(toast.success).toHaveBeenCalledWith('Preview submitted successfully! (No data saved)')
+    expect(options.navigate).toHaveBeenCalledWith('/admin/tests/15', { replace: true })
   })
 })
