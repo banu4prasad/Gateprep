@@ -50,7 +50,7 @@ export interface TestSubmissionParams {
   questionsRef: RefObject<TestQuestion[]>
   timingsRef: RefObject<Record<number, number>>
   testIdRef: RefObject<string | number | undefined>
-  autoSaveRef: RefObject<ReturnType<typeof setInterval> | null>
+  submitLockRef: RefObject<boolean>
   commitNAT: () => void
 }
 export interface TestSubmissionResult {
@@ -70,22 +70,19 @@ export default function useTestSubmission({
   questionsRef,
   timingsRef,
   testIdRef,
-  autoSaveRef,
+  submitLockRef,
   commitNAT,
 }: TestSubmissionParams): TestSubmissionResult {
   const [submitting, setSubmitting] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
-  const submitLockRef = useRef<boolean>(false)
 
   const doSubmitCore = useCallback(async (auto = false) => {
     if (submitLockRef.current) return
     submitLockRef.current = true
     setSubmitting(true)
-    if (autoSaveRef.current) clearInterval(autoSaveRef.current)
-
-    exitFullscreenBestEffort()
 
     if (isPreview) {
+      exitFullscreenBestEffort()
       if (auto) toast('Time up! Auto-submitted preview.', { duration: 5000 })
       else toast.success('Preview submitted successfully! (No data saved)')
       submitLockRef.current = false
@@ -122,6 +119,7 @@ export default function useTestSubmission({
         time_spent_seconds: currentTimings[q.id] || 0,
       }))
       const res = await testAPI.submitTest(currentTestId, currentAttempt.id, ans)
+      exitFullscreenBestEffort()
       if (auto) toast('Time up! Auto-submitted.', { duration: 5000 })
       else toast.success('Test submitted successfully!')
 
@@ -139,7 +137,7 @@ export default function useTestSubmission({
       submitLockRef.current = false
       setSubmitting(false)
     }
-  }, [isPreview, navigate, attemptRef, answersRef, questionsRef, timingsRef, testIdRef, autoSaveRef, commitNAT])
+  }, [isPreview, navigate, attemptRef, answersRef, questionsRef, timingsRef, testIdRef, submitLockRef, commitNAT])
 
   const doSubmitRef = useRef<(auto?: boolean) => Promise<void>>(doSubmitCore)
   useEffect(() => { doSubmitRef.current = doSubmitCore }, [doSubmitCore])

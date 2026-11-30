@@ -1,7 +1,8 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { AxiosHeaders } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import toast from 'react-hot-toast'
+import { exitFullscreenBestEffort } from '@/utils/fullscreen'
 import { testAPI } from '../api/api'
 import useTestSubmission from './useTestSubmission'
 import type { ApiResponse, PracticeResult, SubmitResult } from '@/types/api'
@@ -14,6 +15,10 @@ vi.mock('../api/api', () => ({
 
 vi.mock('react-hot-toast', () => ({
   default: { success: vi.fn(), error: vi.fn(), mock: vi.fn() },
+}))
+
+vi.mock('@/utils/fullscreen', () => ({
+  exitFullscreenBestEffort: vi.fn(),
 }))
 
 function apiResponse<T>(data: T): ApiResponse<T> {
@@ -35,7 +40,7 @@ function createOptions(overrides: Partial<TestSubmissionParams> = {}): TestSubmi
     questionsRef: { current: [] },
     timingsRef: { current: {} },
     testIdRef: { current: 7 },
-    autoSaveRef: { current: null },
+    submitLockRef: { current: false },
     commitNAT: vi.fn(),
     ...overrides,
   }
@@ -121,7 +126,7 @@ describe('useTestSubmission NAT answers', () => {
       },
       timingsRef: { current: {} },
       testIdRef: { current: 7 },
-      autoSaveRef: { current: null },
+      submitLockRef: { current: false },
       commitNAT,
     }))
 
@@ -258,5 +263,49 @@ describe('useTestSubmission NAT answers', () => {
     expect(options.navigate).toHaveBeenCalledWith('/results/practice-3', {
       state: { result: practiceData.result },
     })
+  })
+
+  it('does not call exitFullscreenBestEffort when submit fails', async () => {
+    vi.mocked(testAPI.submitTest).mockRejectedValueOnce(new Error('network error'))
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(exitFullscreenBestEffort).not.toHaveBeenCalled()
+  })
+
+  it('calls exitFullscreenBestEffort only after submitTest succeeds', async () => {
+    let resolveSubmit!: (value: ApiResponse<SubmitResult>) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise(resolve => { resolveSubmit = resolve }),
+    )
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit()
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledOnce()
+    expect(exitFullscreenBestEffort).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSubmit(apiResponse({
+        id: 9,
+        test_id: 7,
+        status: 'submitted',
+        started_at: null,
+        submitted_at: '2026-01-01T10:00:00Z',
+        score: 1,
+        total_marks: 1,
+        tab_violations: 0,
+        fullscreen_violations: 0,
+        persisted: true,
+      }))
+    })
+
+    await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9'))
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
   })
 })
