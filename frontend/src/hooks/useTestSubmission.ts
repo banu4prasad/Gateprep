@@ -127,6 +127,7 @@ export default function useTestSubmission({
     if (submitLockRef.current) return
     submitLockRef.current = true
     setSubmitting(true)
+    if (auto) setShowConfirm(false)
 
     if (isPreview) {
       exitFullscreenBestEffort()

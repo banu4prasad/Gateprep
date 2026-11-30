@@ -495,4 +495,51 @@ describe('useTestSubmission NAT answers', () => {
     expect(toast.success).toHaveBeenCalledWith('Preview submitted successfully! (No data saved)')
     expect(options.navigate).toHaveBeenCalledWith('/admin/tests/15', { replace: true })
   })
+
+  it('closes the confirm modal when auto-submit starts', async () => {
+    let resolveSubmit!: (value: ApiResponse<SubmitResult>) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise(resolve => { resolveSubmit = resolve }),
+    )
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => result.current.setShowConfirm(true))
+    expect(result.current.showConfirm).toBe(true)
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+
+    expect(result.current.showConfirm).toBe(false)
+
+    await act(async () => {
+      resolveSubmit(apiResponse(createPersistedResult(9)))
+    })
+    await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9', { replace: true }))
+  })
+
+  it('keeps the confirm modal open during manual submit and after failure', async () => {
+    let rejectSubmit!: (err: unknown) => void
+    vi.mocked(testAPI.submitTest).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectSubmit = reject }),
+    )
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => result.current.setShowConfirm(true))
+    act(() => {
+      result.current.doSubmit(false)
+    })
+
+    expect(result.current.submitting).toBe(true)
+    expect(result.current.showConfirm).toBe(true)
+
+    await act(async () => {
+      rejectSubmit(new Error('network error'))
+    })
+    await waitFor(() => expect(result.current.submitting).toBe(false))
+
+    expect(result.current.showConfirm).toBe(true)
+  })
 })
