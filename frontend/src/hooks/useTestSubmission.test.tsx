@@ -14,7 +14,7 @@ vi.mock('../api/api', () => ({
 }))
 
 vi.mock('react-hot-toast', () => ({
-  default: { success: vi.fn(), error: vi.fn(), mock: vi.fn() },
+  default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }))
 
 vi.mock('@/utils/fullscreen', () => ({
@@ -49,10 +49,26 @@ function createOptions(overrides: Partial<TestSubmissionParams> = {}): TestSubmi
 const missingTestIds: Array<TestSubmissionParams['testIdRef']['current']> = [undefined, '']
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.clearAllMocks()
   sessionStorage.clear()
 })
+
+function createPersistedResult(id = 9): SubmitResult {
+  return {
+    id,
+    test_id: 7,
+    status: 'submitted',
+    started_at: null,
+    submitted_at: '2026-01-01T10:00:00Z',
+    score: 1,
+    total_marks: 1,
+    tab_violations: 0,
+    fullscreen_violations: 0,
+    persisted: true,
+  }
+}
 
 function createPracticeResult(id = 'practice-3'): PracticeResult {
   return {
@@ -307,5 +323,162 @@ describe('useTestSubmission NAT answers', () => {
 
     await waitFor(() => expect(options.navigate).toHaveBeenCalledWith('/results/9'))
     expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+  })
+
+  it('retries auto-submit on 502 and succeeds on the second attempt', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(2)
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('Time up! Auto-submitted.', { duration: 5000 })
+    expect(options.navigate).toHaveBeenCalledWith('/results/9')
+  })
+
+  it('stops auto-submit after 3 failed 502 attempts, shows error toast, and releases lock', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockRejectedValueOnce({ response: { status: 502 } })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(3)
+    expect(exitFullscreenBestEffort).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Submit failed. Please try again.')
+    expect(options.navigate).not.toHaveBeenCalled()
+    expect(result.current.submitLockRef.current).toBe(false)
+    expect(result.current.submitting).toBe(false)
+  })
+
+  it('does not retry manual submit on 502', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest).mockRejectedValueOnce({ response: { status: 502 } })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit(false))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('Submit failed. Please try again.')
+    expect(result.current.submitLockRef.current).toBe(false)
+    expect(result.current.submitting).toBe(false)
+  })
+
+  it('treats 400 "Already submitted" after a 504 as success and navigates to results with replace', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 504 } })
+      .mockRejectedValueOnce({
+        response: { status: 400, data: { detail: 'Already submitted' } },
+      })
+
+    const options = createOptions({ attemptRef: { current: { id: 42 } } })
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(2)
+    expect(exitFullscreenBestEffort).toHaveBeenCalledOnce()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('Time up! Auto-submitted.', { duration: 5000 })
+    expect(options.navigate).toHaveBeenCalledWith('/results/42', { replace: true })
+  })
+
+  it('shows error and does not retry when a practice attempt returns 404 after a 504', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce({ response: { status: 504 } })
+      .mockRejectedValueOnce({
+        response: { status: 404, data: { detail: 'Attempt not found' } },
+      })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(2)
+    expect(toast.error).toHaveBeenCalledWith('Attempt not found')
+    expect(options.navigate).not.toHaveBeenCalled()
+    expect(result.current.submitLockRef.current).toBe(false)
+    expect(result.current.submitting).toBe(false)
+  })
+
+  it('retries auto-submit on network error and 408 before succeeding', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest)
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockRejectedValueOnce({ response: { status: 408 } })
+      .mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    act(() => {
+      result.current.doSubmit(true)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(3)
+    expect(options.navigate).toHaveBeenCalledWith('/results/9')
+  })
+
+  it('does not retry auto-submit on non-retryable 400 error on the first attempt', async () => {
+    vi.useFakeTimers()
+    vi.mocked(testAPI.submitTest).mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'Already submitted' } },
+    })
+
+    const options = createOptions()
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit(true))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('Already submitted')
+    expect(options.navigate).not.toHaveBeenCalled()
+    expect(result.current.submitLockRef.current).toBe(false)
   })
 })
