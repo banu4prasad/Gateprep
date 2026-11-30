@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import App from './App'
+import * as katexLoader from './components/shared/katexLoader'
 import { GuestRoute, ProtectedRoute } from './components/shared/ProtectedRoute'
 import { useAuth } from './context/AuthContext'
 
@@ -49,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('App routing, auth guard loading, and 404 handling', () => {
@@ -239,5 +241,92 @@ describe('App routing, auth guard loading, and 404 handling', () => {
 
     deferred.reject(new Error('Unauthorized'))
     await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('/login:false:none'))
+  })
+
+  it('skips KaTeX idle preload for unauthenticated and pending visitors', async () => {
+    const preloadSpy = vi.spyOn(katexLoader, 'preloadKatex')
+    const ricMock = vi.fn(() => 1)
+    const cancelRicMock = vi.fn()
+    Object.defineProperty(window, 'requestIdleCallback', { value: ricMock, configurable: true, writable: true })
+    Object.defineProperty(window, 'cancelIdleCallback', { value: cancelRicMock, configurable: true, writable: true })
+
+    try {
+      mockApiGet.mockRejectedValue(new Error('Unauthorized'))
+      const guestView = render(
+        <MemoryRouter initialEntries={['/login']}>
+          <App />
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument())
+      expect(ricMock).not.toHaveBeenCalled()
+      expect(preloadSpy).not.toHaveBeenCalled()
+      guestView.unmount()
+
+      mockApiGet.mockImplementation((url: string) => {
+        if (url === '/auth/me') {
+          return Promise.resolve({
+            data: { id: 3, email: 'pending@example.com', role: 'user', full_name: 'Pending User' },
+          })
+        }
+        return Promise.resolve({ data: [] })
+      })
+      render(
+        <MemoryRouter initialEntries={['/pending']}>
+          <App />
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Awaiting Approval' })).toBeInTheDocument())
+      expect(ricMock).not.toHaveBeenCalled()
+      expect(preloadSpy).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(window, 'requestIdleCallback')
+      Reflect.deleteProperty(window, 'cancelIdleCallback')
+    }
+  })
+
+  it('preloads KaTeX via requestIdleCallback with 2000ms timeout after aspirant auth and cancels on unmount', async () => {
+    const preloadSpy = vi.spyOn(katexLoader, 'preloadKatex')
+    const scheduledCallbacks: Array<() => void> = []
+    const ricMock = vi.fn((cb: () => void) => {
+      scheduledCallbacks.push(cb)
+      return 42
+    })
+    const cancelRicMock = vi.fn()
+    Object.defineProperty(window, 'requestIdleCallback', { value: ricMock, configurable: true, writable: true })
+    Object.defineProperty(window, 'cancelIdleCallback', { value: cancelRicMock, configurable: true, writable: true })
+
+    try {
+      mockApiGet.mockImplementation((url: string) => {
+        if (url === '/auth/me') {
+          return Promise.resolve({
+            data: { id: 1, email: 'a@example.com', role: 'aspirant', full_name: 'Ada Lovelace' },
+          })
+        }
+        return Promise.resolve({ data: [] })
+      })
+      mockApiPost.mockResolvedValue({ data: {} })
+
+      const view = render(
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <App />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => {
+        expect(ricMock).toHaveBeenCalledWith(expect.any(Function), { timeout: 2000 })
+      })
+      expect(preloadSpy).not.toHaveBeenCalled()
+
+      expect(scheduledCallbacks).toHaveLength(1)
+      scheduledCallbacks[0]()
+      expect(preloadSpy).toHaveBeenCalledTimes(1)
+      await preloadSpy.mock.results[0]?.value
+
+      view.unmount()
+      expect(cancelRicMock).toHaveBeenCalledWith(42)
+    } finally {
+      Reflect.deleteProperty(window, 'requestIdleCallback')
+      Reflect.deleteProperty(window, 'cancelIdleCallback')
+    }
   })
 })
