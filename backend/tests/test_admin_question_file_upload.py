@@ -1,13 +1,19 @@
+import asyncio
 import json
+import threading
 import unittest
+from unittest.mock import patch
 
+import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.deps import require_admin
+from app.api.routes.admin import questions as admin_questions
 from app.api.routes.admin import router
 from app.core.database import Base, get_db
 from app.models.models import Question, QuestionType, Test, User, UserRole
@@ -50,6 +56,7 @@ class AdminQuestionFileUploadTests(unittest.TestCase):
 
         app.dependency_overrides[get_db] = override_get_db
         app.dependency_overrides[require_admin] = override_require_admin
+        self.app = app
         self.client = TestClient(app)
 
     def test_upload_questions_file_imports_valid_questions(self):
@@ -332,6 +339,209 @@ class AdminQuestionFileUploadTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 422)
+
+    def test_upload_questions_file_checks_test_exists_before_parsing_file(self):
+        response = self.client.post(
+            "/admin/tests/99999/questions/upload-file",
+            files={"file": ("broken.json", "{not valid json", "application/json")},
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_upload_questions_file_offloads_parse_validate_and_persist_to_threadpool(self):
+        payload = {
+            "questions": [
+                {
+                    "question_type": "mcq",
+                    "question_text": "Threaded import question",
+                    "options": ["A", "B", "C", "D"],
+                    "correct_answer": "A",
+                }
+            ]
+        }
+        orig_parse = admin_questions._parse_json_bytes
+        orig_validate = admin_questions._validate_raw_questions
+        orig_persist = admin_questions._persist_imported_questions
+        recorded_threads = {}
+
+        def tracked_parse(contents):
+            recorded_threads["parse"] = threading.get_ident()
+            return orig_parse(contents)
+
+        def tracked_validate(raw):
+            recorded_threads["validate"] = threading.get_ident()
+            return orig_validate(raw)
+
+        def tracked_persist(*args, **kwargs):
+            recorded_threads["persist"] = threading.get_ident()
+            return orig_persist(*args, **kwargs)
+
+        async def run_request():
+            loop_thread = threading.get_ident()
+            transport = httpx.ASGITransport(app=self.app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as async_client:
+                resp = await async_client.post(
+                    f"/admin/tests/{self.test_id}/questions/upload-file",
+                    files={
+                        "file": (
+                            "questions.json",
+                            json.dumps(payload),
+                            "application/json",
+                        )
+                    },
+                )
+            return loop_thread, resp
+
+        with (
+            patch.object(admin_questions, "_parse_json_bytes", side_effect=tracked_parse),
+            patch.object(
+                admin_questions, "_validate_raw_questions", side_effect=tracked_validate
+            ),
+            patch.object(
+                admin_questions,
+                "_persist_imported_questions",
+                side_effect=tracked_persist,
+            ),
+        ):
+            loop_thread, response = asyncio.run(run_request())
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(set(recorded_threads.keys()), {"parse", "validate", "persist"})
+        for step_name, thread_id in recorded_threads.items():
+            self.assertNotEqual(
+                thread_id,
+                loop_thread,
+                f"{step_name} ran on the asyncio event loop thread",
+            )
+
+    def test_add_questions_and_file_upload_lock_test_row_for_update(self):
+        captured_sql = []
+
+        def capture_execute(orm_execute_state):
+            if orm_execute_state.is_select:
+                compiled = str(
+                    orm_execute_state.statement.compile(dialect=postgresql.dialect())
+                )
+                captured_sql.append(compiled)
+
+        event.listen(self.SessionLocal, "do_orm_execute", capture_execute)
+        self.addCleanup(event.remove, self.SessionLocal, "do_orm_execute", capture_execute)
+
+        add_resp = self.client.post(
+            f"/admin/tests/{self.test_id}/questions",
+            json={
+                "questions": [
+                    {
+                        "question_type": "mcq",
+                        "question_text": "Locked bulk question",
+                        "options": ["A", "B", "C", "D"],
+                        "correct_answer": "A",
+                    }
+                ]
+            },
+        )
+        self.assertEqual(add_resp.status_code, 201)
+        self.assertTrue(
+            any("FROM tests" in sql and "FOR UPDATE" in sql for sql in captured_sql),
+            f"Expected FOR UPDATE on tests in {captured_sql}",
+        )
+
+        captured_sql.clear()
+        upload_resp = self.client.post(
+            f"/admin/tests/{self.test_id}/questions/upload-file",
+            files={
+                "file": (
+                    "questions.json",
+                    json.dumps(
+                        {
+                            "questions": [
+                                {
+                                    "question_type": "mcq",
+                                    "question_text": "Locked file question",
+                                    "options": ["A", "B", "C", "D"],
+                                    "correct_answer": "B",
+                                }
+                            ]
+                        }
+                    ),
+                    "application/json",
+                )
+            },
+        )
+        self.assertEqual(upload_resp.status_code, 201)
+        self.assertTrue(
+            any("FROM tests" in sql and "FOR UPDATE" in sql for sql in captured_sql),
+            f"Expected FOR UPDATE on tests in {captured_sql}",
+        )
+
+    def test_update_question_locks_test_and_recomputes_total_marks_via_sum(self):
+        db = self.SessionLocal()
+        try:
+            q1 = Question(
+                test_id=self.test_id,
+                question_type=QuestionType.mcq,
+                question_text="Q1",
+                options=["A", "B", "C", "D"],
+                correct_answer="A",
+                marks=2.0,
+                negative_marks=0.66,
+                order_index=0,
+            )
+            q2 = Question(
+                test_id=self.test_id,
+                question_type=QuestionType.mcq,
+                question_text="Q2",
+                options=["A", "B", "C", "D"],
+                correct_answer="B",
+                marks=3.0,
+                negative_marks=0.66,
+                order_index=1,
+            )
+            test = db.query(Test).filter(Test.id == self.test_id).one()
+            # Simulate a drifted cached total_marks from a prior concurrent write
+            test.total_marks = 99.0
+            db.add_all([q1, q2])
+            db.commit()
+            q1_id = q1.id
+        finally:
+            db.close()
+
+        captured_sql = []
+
+        def capture_execute(orm_execute_state):
+            if orm_execute_state.is_select:
+                compiled = str(
+                    orm_execute_state.statement.compile(dialect=postgresql.dialect())
+                )
+                captured_sql.append(compiled)
+
+        event.listen(self.SessionLocal, "do_orm_execute", capture_execute)
+        self.addCleanup(event.remove, self.SessionLocal, "do_orm_execute", capture_execute)
+
+        response = self.client.patch(
+            f"/admin/tests/{self.test_id}/questions/{q1_id}",
+            json={
+                "question_type": "mcq",
+                "question_text": "Q1 updated",
+                "options": ["A", "B", "C", "D"],
+                "correct_answer": "C",
+                "marks": 4.0,
+                "negative_marks": 0.66,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            any("FROM tests" in sql and "FOR UPDATE" in sql for sql in captured_sql),
+            f"Expected FOR UPDATE on tests in {captured_sql}",
+        )
+
+        db = self.SessionLocal()
+        try:
+            test = db.query(Test).filter(Test.id == self.test_id).one()
+            self.assertEqual(test.total_marks, 7.0)
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

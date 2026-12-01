@@ -308,3 +308,337 @@ def test_changing_question_to_nat_removes_option_cloudinary_assets(
         call("folder/option-a"),
         call("folder/option-b"),
     ]
+
+
+def test_upload_question_image_rejects_invalid_target_before_uploading(
+    admin_client, monkeypatch
+):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(test_id, "Target validation upload")
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    upload_image = MagicMock()
+    monkeypatch.setattr(admin_questions, "upload_image", upload_image)
+
+    response = client.post(
+        f"/admin/questions/{question_id}/image?target=E",
+        files={"image": ("option.png", _VALID_PNG, "image/png")},
+    )
+
+    assert response.status_code == 400
+    upload_image.assert_not_called()
+
+
+def test_upload_question_image_cleans_up_new_upload_inline_when_commit_fails(
+    admin_client, monkeypatch
+):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(
+        test_id,
+        "Commit failure upload",
+        question_image_url="https://res.cloudinary.com/demo/image/upload/v123/folder/existing.png",
+        question_image_id="folder/existing",
+    )
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    upload_image = MagicMock(
+        return_value={
+            "url": "https://res.cloudinary.com/demo/image/upload/v456/folder/orphan.png",
+            "public_id": "folder/orphan",
+        }
+    )
+    delete_image = MagicMock()
+    monkeypatch.setattr(admin_questions, "upload_image", upload_image)
+    monkeypatch.setattr(admin_questions, "delete_image", delete_image)
+
+    def fail_commit(_session):
+        raise RuntimeError("simulated db commit failure")
+
+    event.listen(session_factory, "before_commit", fail_commit)
+    try:
+        unhandled_client = TestClient(client.app, raise_server_exceptions=False)
+        response = unhandled_client.post(
+            f"/admin/questions/{question_id}/image?target=question",
+            files={"image": ("stem.png", _VALID_PNG, "image/png")},
+        )
+    finally:
+        event.remove(session_factory, "before_commit", fail_commit)
+
+    assert response.status_code == 500
+    assert delete_image.call_args_list == [call("folder/orphan")]
+    db = session_factory()
+    try:
+        stored = db.get(Question, question_id)
+        assert stored.question_image_id == "folder/existing"
+    finally:
+        db.close()
+
+
+def test_upload_question_image_commits_before_deleting_old_asset(
+    admin_client, monkeypatch
+):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(
+        test_id,
+        "Replace image ordering",
+        option_images={
+            "A": "https://res.cloudinary.com/demo/image/upload/v123/folder/old-opt.png"
+        },
+    )
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    call_order = []
+    observed_option_urls = []
+
+    def on_commit(_session):
+        call_order.append("commit")
+
+    def fake_delete(public_id):
+        call_order.append(("delete", public_id))
+        verify_db = session_factory()
+        try:
+            stored = verify_db.get(Question, question_id)
+            observed_option_urls.append(
+                stored.option_images.get("A")
+                if stored and stored.option_images
+                else None
+            )
+        finally:
+            verify_db.close()
+        return True
+
+    upload_image = MagicMock(
+        return_value={
+            "url": "https://res.cloudinary.com/demo/image/upload/v456/folder/new-opt.png",
+            "public_id": "folder/new-opt",
+        }
+    )
+    delete_image = MagicMock(side_effect=fake_delete)
+    monkeypatch.setattr(admin_questions, "upload_image", upload_image)
+    monkeypatch.setattr(admin_questions, "delete_image", delete_image)
+    event.listen(session_factory, "after_commit", on_commit)
+    try:
+        response = client.post(
+            f"/admin/questions/{question_id}/image?target=a",
+            files={"image": ("option.png", _VALID_PNG, "image/png")},
+        )
+    finally:
+        event.remove(session_factory, "after_commit", on_commit)
+
+    assert response.status_code == 200
+    assert response.json()["target"] == "A"
+    assert call_order == ["commit", ("delete", "folder/old-opt")]
+    assert len(observed_option_urls) == 1
+    assert observed_option_urls[0] is not None
+    assert observed_option_urls[0].endswith("folder/new-opt.png")
+
+
+def test_delete_question_image_rejects_invalid_target(admin_client, monkeypatch):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(test_id, "Invalid delete target")
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    delete_image = MagicMock()
+    monkeypatch.setattr(admin_questions, "delete_image", delete_image)
+
+    response = client.delete(f"/admin/questions/{question_id}/image?target=E")
+
+    assert response.status_code == 400
+    delete_image.assert_not_called()
+
+
+def test_delete_question_image_skips_cloudinary_on_commit_failure_and_deletes_after_commit(
+    admin_client, monkeypatch
+):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(
+        test_id,
+        "Delete image ordering",
+        question_image_url="https://res.cloudinary.com/demo/image/upload/v123/folder/stem.png",
+        question_image_id="folder/stem",
+    )
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    delete_image = MagicMock()
+    monkeypatch.setattr(admin_questions, "delete_image", delete_image)
+
+    def fail_commit(_session):
+        raise RuntimeError("simulated db commit failure")
+
+    event.listen(session_factory, "before_commit", fail_commit)
+    try:
+        unhandled_client = TestClient(client.app, raise_server_exceptions=False)
+        failed = unhandled_client.delete(
+            f"/admin/questions/{question_id}/image?target=question"
+        )
+    finally:
+        event.remove(session_factory, "before_commit", fail_commit)
+
+    assert failed.status_code == 500
+    delete_image.assert_not_called()
+
+    call_order = []
+    observed_image_ids = []
+
+    def on_commit(_session):
+        call_order.append("commit")
+
+    def fake_delete(public_id):
+        call_order.append(("delete", public_id))
+        verify_db = session_factory()
+        try:
+            stored = verify_db.get(Question, question_id)
+            observed_image_ids.append(stored.question_image_id if stored else "missing")
+        finally:
+            verify_db.close()
+        raise RuntimeError("cloudinary failure should not break response")
+
+    delete_image.side_effect = fake_delete
+    event.listen(session_factory, "after_commit", on_commit)
+    try:
+        response = client.delete(f"/admin/questions/{question_id}/image?target=question")
+    finally:
+        event.remove(session_factory, "after_commit", on_commit)
+
+    assert response.status_code == 200
+    assert call_order == ["commit", ("delete", "folder/stem")]
+    assert observed_image_ids == [None]
+
+
+def test_changing_question_to_nat_deletes_cloudinary_assets_only_after_commit(
+    admin_client, monkeypatch
+):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(
+        test_id,
+        "NAT conversion ordering",
+        option_images={
+            "A": "https://res.cloudinary.com/demo/image/upload/v123/folder/opt-a.png",
+        },
+    )
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    delete_image = MagicMock()
+    monkeypatch.setattr(admin_questions, "delete_image", delete_image)
+
+    def fail_commit(_session):
+        raise RuntimeError("simulated db commit failure")
+
+    nat_payload = {
+        "question_type": "nat",
+        "question_text": "NAT question",
+        "options": [],
+        "correct_answer": "42",
+        "marks": 1.0,
+        "negative_marks": 0.0,
+    }
+    event.listen(session_factory, "before_commit", fail_commit)
+    try:
+        unhandled_client = TestClient(client.app, raise_server_exceptions=False)
+        failed = unhandled_client.patch(
+            f"/admin/tests/{test_id}/questions/{question_id}",
+            json=nat_payload,
+        )
+    finally:
+        event.remove(session_factory, "before_commit", fail_commit)
+
+    assert failed.status_code == 500
+    delete_image.assert_not_called()
+
+    call_order = []
+    observed_states = []
+
+    def on_commit(_session):
+        call_order.append("commit")
+
+    def fake_delete(public_id):
+        call_order.append(("delete", public_id))
+        verify_db = session_factory()
+        try:
+            stored = verify_db.get(Question, question_id)
+            observed_states.append(
+                (stored.question_type, stored.option_images) if stored else None
+            )
+        finally:
+            verify_db.close()
+        raise RuntimeError("cloudinary failure should not break response")
+
+    delete_image.side_effect = fake_delete
+    event.listen(session_factory, "after_commit", on_commit)
+    try:
+        response = client.patch(
+            f"/admin/tests/{test_id}/questions/{question_id}",
+            json=nat_payload,
+        )
+    finally:
+        event.remove(session_factory, "after_commit", on_commit)
+
+    assert response.status_code == 200
+    assert call_order == ["commit", ("delete", "folder/opt-a")]
+    assert observed_states == [(QuestionType.nat, None)]
+
+
+def test_delete_question_deletes_cloudinary_in_background_without_failing_response(
+    admin_client, monkeypatch
+):
+    client, session_factory, test_id = admin_client
+    db = session_factory()
+    question = _question(
+        test_id,
+        "Background delete error tolerance",
+        question_image_id="folder/q-primary",
+    )
+    db.add(question)
+    db.commit()
+    question_id = question.id
+    db.close()
+
+    call_order = []
+    observed_questions = []
+
+    def on_commit(_session):
+        call_order.append("commit")
+
+    def failing_delete(public_id):
+        call_order.append(("delete", public_id))
+        verify_db = session_factory()
+        try:
+            observed_questions.append(verify_db.get(Question, question_id))
+        finally:
+            verify_db.close()
+        raise RuntimeError("cloudinary error")
+
+    monkeypatch.setattr(admin_questions, "delete_image", failing_delete)
+    event.listen(session_factory, "after_commit", on_commit)
+    try:
+        response = client.delete(f"/admin/tests/{test_id}/questions/{question_id}")
+    finally:
+        event.remove(session_factory, "after_commit", on_commit)
+
+    assert response.status_code == 200
+    assert call_order == ["commit", ("delete", "folder/q-primary")]
+    assert observed_questions == [None]
