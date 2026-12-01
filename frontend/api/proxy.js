@@ -14,6 +14,11 @@ const HOP_BY_HOP_HEADERS = new Set([
   'upgrade',
 ])
 
+const STRIPPED_REQUEST_HEADERS = new Set([
+  'x-proxy-secret',
+  'x-client-ip',
+])
+
 class ProxyError extends Error {
   constructor(message, statusCode) {
     super(message)
@@ -117,11 +122,23 @@ export default async function handler(req, res) {
   }
 
   const headers = new Headers()
+  let realIp = ''
   for (const [key, value] of Object.entries(req.headers)) {
     const lowerKey = key.toLowerCase()
-    if (!HOP_BY_HOP_HEADERS.has(lowerKey) && value !== undefined) {
+    if (value === undefined) continue
+    if (lowerKey === 'x-real-ip') {
+      const firstValue = Array.isArray(value) ? value[0] : value
+      realIp = String(firstValue).trim()
+    }
+    if (!HOP_BY_HOP_HEADERS.has(lowerKey) && !STRIPPED_REQUEST_HEADERS.has(lowerKey)) {
       headers.set(key, Array.isArray(value) ? value.join(', ') : value)
     }
+  }
+
+  const proxySecret = process.env.PROXY_SHARED_SECRET
+  if (proxySecret && realIp) {
+    headers.set('x-proxy-secret', proxySecret)
+    headers.set('x-client-ip', realIp)
   }
 
   const hasBody = !['GET', 'HEAD'].includes(req.method)

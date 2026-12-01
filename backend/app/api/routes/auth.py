@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.limiter import limiter
+from app.core.limiter import get_real_client_ip, limiter
 from app.core.security import (
     MAX_BCRYPT_PASSWORD_BYTES,
     create_access_token,
@@ -151,8 +151,8 @@ def create_token_for_user(
 ) -> str:
     session_id = generate_session_id()
     user.current_session_id = session_id
-    if request and request.client:
-        user.current_ip = request.client.host
+    if request is not None:
+        user.current_ip = get_real_client_ip(request)[:45]
     db.commit()
     db.refresh(user)
 

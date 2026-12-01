@@ -360,3 +360,51 @@ def test_user_model_enforces_case_insensitive_unique_email_index(db_session):
     with pytest.raises(IntegrityError):
         db_session.commit()
     db_session.rollback()
+
+
+def test_login_and_register_record_trusted_real_client_ip(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "PROXY_SHARED_SECRET", "proxy-secret-123")
+
+    reg_resp = client.post(
+        "/auth/register",
+        json={
+            "email": "ipcheck@test.com",
+            "full_name": "IP Check",
+            "password": "password123",
+        },
+        headers={
+            "x-proxy-secret": "proxy-secret-123",
+            "x-client-ip": "198.51.100.77",
+            "x-forwarded-for": "198.51.100.77, 76.76.21.21",
+        },
+    )
+    assert reg_resp.status_code == 200
+    user = db_session.query(User).filter(User.email == "ipcheck@test.com").one()
+    assert user.current_ip == "198.51.100.77"
+
+    login_resp = client.post(
+        "/auth/login",
+        json={"email": "ipcheck@test.com", "password": "password123"},
+        headers={
+            "x-proxy-secret": "wrong-secret",
+            "x-client-ip": "198.51.100.99",
+            "x-forwarded-for": "198.51.100.99, 76.76.21.21",
+        },
+    )
+    assert login_resp.status_code == 200
+    db_session.refresh(user)
+    assert user.current_ip == "76.76.21.21"
+
+    ipv6_resp = client.post(
+        "/auth/login",
+        json={"email": "ipcheck@test.com", "password": "password123"},
+        headers={
+            "x-proxy-secret": "proxy-secret-123",
+            "x-client-ip": "2001:0db8:abcd:1234:cafe:babe:0000:0099",
+        },
+    )
+    assert ipv6_resp.status_code == 200
+    db_session.refresh(user)
+    assert user.current_ip == "2001:db8:abcd:1234:cafe:babe:0:99"
