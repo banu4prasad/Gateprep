@@ -8,8 +8,9 @@ import type {
   AnswerSubmit,
   ApiResponse,
   AuthUserResponse,
+  LogoutResponse,
   MeResponse,
-  MessageResponse,
+  ResetPasswordResponse,
   BookmarkResponse,
   HistoryItem,
   LeaderboardResponse,
@@ -50,8 +51,8 @@ export const fetcher = <T = unknown>(url: string): Promise<T> => api.get<T>(url)
 export const authAPI = {
   register: (data: RegisterRequest): Promise<ApiResponse<AuthUserResponse>> => api.post('/auth/register', data),
   login:    (data: LoginRequest): Promise<ApiResponse<AuthUserResponse>> => api.post('/auth/login', data),
-  resetPassword: (data: ResetPasswordRequest): Promise<ApiResponse<MessageResponse>> => api.post('/auth/reset-password', data),
-  logout:   (): Promise<ApiResponse<MessageResponse>>     => api.post('/auth/logout'),
+  resetPassword: (data: ResetPasswordRequest): Promise<ApiResponse<ResetPasswordResponse>> => api.post('/auth/reset-password', data),
+  logout:   (): Promise<ApiResponse<LogoutResponse>>     => api.post('/auth/logout'),
   me:       (): Promise<ApiResponse<MeResponse>>     => api.get('/auth/me'),
 }
 

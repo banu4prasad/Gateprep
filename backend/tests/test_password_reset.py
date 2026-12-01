@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -191,6 +191,37 @@ class PasswordResetTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["detail"], "Invalid or expired reset link")
+
+    def test_lookup_valid_reset_token_locks_row_with_for_update(self):
+        token = generate_reset_token()
+        db = self.SessionLocal()
+        try:
+            db.add(
+                PasswordResetToken(
+                    user_id=self.user_id,
+                    created_by=self.admin_id,
+                    token_hash=hash_reset_token(token),
+                    expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+                )
+            )
+            db.commit()
+
+            for_update_args = []
+
+            def _capture_orm_execute(execute_state):
+                if execute_state.is_select:
+                    for_update_args.append(execute_state.statement._for_update_arg)
+
+            event.listen(db, "do_orm_execute", _capture_orm_execute)
+            try:
+                found = auth_routes._lookup_valid_reset_token(db, token)
+            finally:
+                event.remove(db, "do_orm_execute", _capture_orm_execute)
+
+            self.assertIsNotNone(found)
+            self.assertTrue(any(arg is not None for arg in for_update_args))
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

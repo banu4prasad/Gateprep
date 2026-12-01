@@ -935,6 +935,34 @@ export interface components {
              */
             password: string;
         };
+        /** LogoutResponse */
+        LogoutResponse: {
+            /** Message */
+            message: string;
+        };
+        /** MeResponse */
+        MeResponse: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /** Id */
+            id: number;
+            /** Is Active */
+            is_active: boolean;
+            /** Profile Photo */
+            profile_photo: string | null;
+            /** Role */
+            role: string;
+        };
         /** MessageResponse */
         MessageResponse: {
             /** Message */
@@ -1190,6 +1218,11 @@ export interface components {
             password: string;
             /** Token */
             token: string;
+        };
+        /** ResetPasswordResponse */
+        ResetPasswordResponse: {
+            /** Message */
+            message: string;
         };
         /** ResultAnswerResponse */
         ResultAnswerResponse: {
@@ -1954,7 +1987,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["LogoutResponse"];
                 };
             };
         };
@@ -1974,7 +2007,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MeResponse"];
                 };
             };
         };
@@ -2051,7 +2084,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResetPasswordResponse"];
                 };
             };
             /** @description Validation Error */
