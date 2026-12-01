@@ -31,7 +31,10 @@ from app.api.routes.tests.result_builder import _evaluate_submission, _result_pa
 
 router = APIRouter()
 
-SUBMISSION_GRACE_PERIOD = timedelta(seconds=5)
+# The client timer does not include this window; it only absorbs network
+# latency and request queueing for the final auto-submit. A submit that arrives
+# after it deletes the attempt (and its autosaved answers), so keep it generous.
+SUBMISSION_GRACE_PERIOD = timedelta(seconds=30)
 
 
 # ---------------------------------------------------------------------------

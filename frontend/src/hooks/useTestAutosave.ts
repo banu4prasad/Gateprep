@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { testAPI } from '../api/api'
 import type { RefObject } from 'react'
-import type { AttemptStart } from '@/types/api'
 type AttemptRefValue = { id: string | number }
 
 export interface TestAutosaveParams {
@@ -29,8 +28,14 @@ export default function useTestAutosave({
 
   useEffect(() => {
     if (!attempt || isPreview) return
+    // Per-effect state, so it resets whenever the attempt changes.
+    // The server treats every save as a complete snapshot, so an unchanged
+    // snapshot is safe to skip. Overlapping saves can race on the
+    // (attempt_id, question_id) unique constraint, so only one is in flight.
+    let inFlight = false
+    let lastSavedSnapshot: string | null = null
     autoSaveRef.current = setInterval(() => {
-      if (submitLockRef.current) return
+      if (submitLockRef.current || inFlight) return
       const testId = testIdRef.current
       const attemptId = attemptRef.current?.id
       if (
@@ -45,7 +50,15 @@ export default function useTestAutosave({
           selected_answer: sel,
           time_spent_seconds: timingsRef.current[+qid] || 0,
         }))
-      testAPI.saveAnswers(testId, attemptId, ans).catch(() => {})
+
+      const snapshot = JSON.stringify(ans)
+      if (snapshot === lastSavedSnapshot) return
+
+      inFlight = true
+      testAPI.saveAnswers(testId, attemptId, ans)
+        .then(() => { lastSavedSnapshot = snapshot })
+        .catch(() => {})
+        .finally(() => { inFlight = false })
     }, 30000)
     return () => {
       if (autoSaveRef.current) clearInterval(autoSaveRef.current)

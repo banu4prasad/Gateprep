@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from app.api.routes.tests.attempts import SUBMISSION_GRACE_PERIOD
 from app.core.database import Base, get_db
 from app.main import app as fastapi_app
 from app.models.models import (
@@ -350,6 +351,56 @@ def test_submit_allows_small_request_transit_grace(client, db_session, test_data
 
     assert response.status_code == 200
     assert response.json()["status"] == "submitted"
+
+
+def test_submit_allows_slow_network_auto_submit_within_grace(
+    client, db_session, test_data
+):
+    """A client auto-submit that lands 25s after the deadline (slow network or a
+    queued request) must still be graded instead of deleting the attempt."""
+    start_resp = client.post(
+        f"/tests/{test_data['test'].id}/start",
+        cookies=_auth_cookie(test_data["user"], db_session),
+    )
+    attempt_id = start_resp.json()["id"]
+    attempt = db_session.query(TestAttempt).filter_by(id=attempt_id).one()
+    attempt.started_at -= timedelta(minutes=60, seconds=25)
+    db_session.commit()
+
+    response = client.post(
+        f"/tests/{test_data['test'].id}/attempt/{attempt_id}/submit",
+        json={"answers": []},
+        cookies=_auth_cookie(test_data["user"], db_session),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "submitted"
+
+
+def test_submit_rejects_attempt_just_past_grace_window(
+    client, db_session, test_data
+):
+    start_resp = client.post(
+        f"/tests/{test_data['test'].id}/start",
+        cookies=_auth_cookie(test_data["user"], db_session),
+    )
+    attempt_id = start_resp.json()["id"]
+    attempt = db_session.query(TestAttempt).filter_by(id=attempt_id).one()
+    attempt.started_at -= (
+        timedelta(minutes=60) + SUBMISSION_GRACE_PERIOD + timedelta(seconds=5)
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/tests/{test_data['test'].id}/attempt/{attempt_id}/submit",
+        json={"answers": []},
+        cookies=_auth_cookie(test_data["user"], db_session),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Test attempt expired. Please start a new attempt."
+    assert db_session.query(TestAttempt).filter_by(id=attempt_id).one_or_none() is None
+
 
 def test_submit_wrong_mcq_answers(client, db_session, test_data):
     start_resp = client.post(f"/tests/{test_data['test'].id}/start", cookies=_auth_cookie(test_data['user'], db_session))
