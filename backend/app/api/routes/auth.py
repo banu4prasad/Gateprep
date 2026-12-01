@@ -48,9 +48,11 @@ BcryptPassword = Annotated[
     AfterValidator(validate_bcrypt_password),
 ]
 
+NormalizedEmail = Annotated[EmailStr, AfterValidator(lambda v: v.strip().lower())]
+
 
 class RegisterRequest(BaseModel):
-    email: EmailStr
+    email: NormalizedEmail
     full_name: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
@@ -59,7 +61,7 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: NormalizedEmail
     password: BcryptPassword
 
 

@@ -2,7 +2,7 @@ import enum
 from datetime import datetime, timezone
 import sqlalchemy as sa
 from sqlalchemy import (JSON, Boolean, DateTime, Enum, Float,
-                        ForeignKey, Integer, String, Text, UniqueConstraint, Index)
+                        ForeignKey, Integer, String, Text, UniqueConstraint, Index, func)
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -44,6 +44,7 @@ class User(Base):
     __table_args__ = (
         Index("ix_users_created_at_id", "created_at", "id"),
         Index("ix_users_role_created_at_id", "role", "created_at", "id"),
+        Index("uq_users_email_lower", func.lower(email), unique=True),
     )
 
     attempts = relationship("TestAttempt", back_populates="user")
