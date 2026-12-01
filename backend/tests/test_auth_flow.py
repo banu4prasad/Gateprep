@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.core.database import Base, get_db
@@ -274,3 +275,88 @@ def test_auth_response_models_in_openapi_and_me_shape(client, db_session):
     logout_resp = client.post("/auth/logout")
     assert logout_resp.status_code == 200
     assert logout_resp.json() == {"message": "Logged out"}
+
+
+def test_register_normalizes_email_and_allows_case_insensitive_login(client, db_session):
+    reg_resp = client.post(
+        "/auth/register",
+        json={
+            "email": "Alice@Test.com",
+            "full_name": "Alice",
+            "password": "password123",
+        },
+    )
+    assert reg_resp.status_code == 200
+    assert reg_resp.json()["email"] == "alice@test.com"
+
+    user = db_session.query(User).one()
+    assert user.email == "alice@test.com"
+
+    client.cookies.clear()
+    lower_login = client.post(
+        "/auth/login",
+        json={"email": "alice@test.com", "password": "password123"},
+    )
+    assert lower_login.status_code == 200
+    assert lower_login.json()["email"] == "alice@test.com"
+
+    client.cookies.clear()
+    upper_login = client.post(
+        "/auth/login",
+        json={"email": "ALICE@TEST.COM", "password": "password123"},
+    )
+    assert upper_login.status_code == 200
+    assert upper_login.json()["email"] == "alice@test.com"
+
+
+def test_register_rejects_duplicate_email_with_different_casing(client, db_session):
+    first = client.post(
+        "/auth/register",
+        json={
+            "email": "Alice@Test.com",
+            "full_name": "Alice",
+            "password": "password123",
+        },
+    )
+    assert first.status_code == 200
+
+    for duplicate_email in ("alice@test.com", "ALICE@test.com"):
+        dup_resp = client.post(
+            "/auth/register",
+            json={
+                "email": duplicate_email,
+                "full_name": "Another Alice",
+                "password": "password123",
+            },
+        )
+        assert dup_resp.status_code == 400
+        assert (
+            dup_resp.json()["detail"]
+            == "Unable to create account. Please try a different email."
+        )
+
+    assert db_session.query(User).count() == 1
+
+
+def test_user_model_enforces_case_insensitive_unique_email_index(db_session):
+    db_session.add(
+        User(
+            email="Direct@Test.com",
+            full_name="Direct One",
+            hashed_password=hash_password("password123"),
+            role=UserRole.user,
+        )
+    )
+    db_session.commit()
+
+    db_session.add(
+        User(
+            email="direct@test.com",
+            full_name="Direct Two",
+            hashed_password=hash_password("password123"),
+            role=UserRole.user,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
