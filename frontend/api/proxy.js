@@ -1,3 +1,5 @@
+const UPSTREAM_TIMEOUT_MS = 25_000
+
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
   'content-encoding',
@@ -12,6 +14,19 @@ const HOP_BY_HOP_HEADERS = new Set([
   'upgrade',
 ])
 
+class ProxyError extends Error {
+  constructor(message, statusCode) {
+    super(message)
+    this.name = 'ProxyError'
+    this.statusCode = statusCode
+  }
+}
+
+function sendJsonError(res, statusCode, detail) {
+  res.statusCode = statusCode
+  res.setHeader('content-type', 'application/json')
+  res.end(JSON.stringify({ detail }))
+}
 
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
@@ -25,7 +40,7 @@ function readRequestBody(req) {
 export function buildTargetUrl(req) {
   const base = process.env.API_PROXY_TARGET || process.env.BACKEND_URL
   if (!base) {
-    throw new Error('API_PROXY_TARGET is not configured')
+    throw new ProxyError('Proxy is not configured', 500)
   }
 
   const incoming = new URL(req.url, 'http://localhost')
@@ -36,16 +51,31 @@ export function buildTargetUrl(req) {
   // `new URL(path, base)` to ignore the base entirely per the WHATWG
   // URL spec, enabling SSRF to arbitrary hosts.
   if (/^[a-zA-Z][a-zA-Z0-9+\-.]*:/.test(path) || path.includes('://')) {
-    throw new Error('Invalid proxy path')
+    throw new ProxyError('Invalid proxy path', 400)
   }
 
   const normalizedBase = `${base.replace(/\/+$/, '')}/`
-  const target = new URL(path.replace(/^\/+/, ''), normalizedBase)
+  let baseUrl
+  try {
+    baseUrl = new URL(normalizedBase)
+  } catch {
+    throw new ProxyError('Proxy is not configured', 500)
+  }
 
-  // Defence-in-depth: verify the resolved URL still points at our backend.
-  const expectedOrigin = new URL(normalizedBase).origin
-  if (target.origin !== expectedOrigin) {
-    throw new Error('Invalid proxy path')
+  let target
+  try {
+    target = new URL(path.replace(/^\/+/, ''), normalizedBase)
+  } catch {
+    throw new ProxyError('Invalid proxy path', 400)
+  }
+
+  // Defence-in-depth: verify the resolved URL still points at our backend
+  // and stays within any configured base path prefix.
+  if (
+    target.origin !== baseUrl.origin ||
+    !target.pathname.startsWith(baseUrl.pathname)
+  ) {
+    throw new ProxyError('Invalid proxy path', 400)
   }
 
   incoming.searchParams.forEach((value, key) => {
@@ -80,9 +110,9 @@ export default async function handler(req, res) {
   try {
     target = buildTargetUrl(req)
   } catch (error) {
-    res.statusCode = 400
-    res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ detail: error.message }))
+    const statusCode = error instanceof ProxyError ? error.statusCode : 400
+    const detail = error instanceof ProxyError ? error.message : 'Invalid proxy path'
+    sendJsonError(res, statusCode, detail)
     return
   }
 
@@ -95,14 +125,30 @@ export default async function handler(req, res) {
   }
 
   const hasBody = !['GET', 'HEAD'].includes(req.method)
-  const response = await fetch(target, {
-    method: req.method,
-    headers,
-    body: hasBody ? await readRequestBody(req) : undefined,
-    redirect: 'manual',
-  })
+  try {
+    const requestBody = hasBody ? await readRequestBody(req) : undefined
+    const response = await fetch(target, {
+      method: req.method,
+      headers,
+      body: requestBody,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    })
 
-  res.statusCode = response.status
-  copyResponseHeaders(response, res)
-  res.end(Buffer.from(await response.arrayBuffer()))
+    const responseBody = Buffer.from(await response.arrayBuffer())
+    res.statusCode = response.status
+    copyResponseHeaders(response, res)
+    res.end(responseBody)
+  } catch (error) {
+    const isTimeout =
+      typeof error === 'object' &&
+      error !== null &&
+      'name' in error &&
+      error.name === 'TimeoutError'
+    sendJsonError(
+      res,
+      isTimeout ? 504 : 502,
+      isTimeout ? 'Backend request timed out' : 'Backend service unavailable',
+    )
+  }
 }

@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { buildTargetUrl } from './proxy.js'
+import { EventEmitter } from 'node:events'
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
+import handler, { buildTargetUrl } from './proxy.js'
 
 const BACKEND = 'https://real-backend.hf.space'
 
@@ -68,14 +69,47 @@ describe('buildTargetUrl — blocked paths', () => {
 // ── Edge cases ───────────────────────────────────────────────────
 
 describe('buildTargetUrl — edge cases', () => {
-  it('rejects when API_PROXY_TARGET is not set', () => {
-    const saved = process.env.API_PROXY_TARGET
+  it('rejects when API_PROXY_TARGET is not set without exposing env var names', () => {
+    const savedTarget = process.env.API_PROXY_TARGET
+    const savedBackend = process.env.BACKEND_URL
     delete process.env.API_PROXY_TARGET
     delete process.env.BACKEND_URL
     try {
-      expect(() => buildTargetUrl(fakeReq('auth/login'))).toThrow(
-        'API_PROXY_TARGET is not configured',
+      let caught
+      try {
+        buildTargetUrl(fakeReq('auth/login'))
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(Error)
+      expect(caught.message).toBe('Proxy is not configured')
+      expect(caught.message).not.toMatch(/API_PROXY_TARGET|BACKEND_URL/)
+    } finally {
+      if (savedTarget !== undefined) process.env.API_PROXY_TARGET = savedTarget
+      if (savedBackend !== undefined) process.env.BACKEND_URL = savedBackend
+    }
+  })
+
+  it('keeps paths within a path-prefixed API_PROXY_TARGET and blocks escapes', () => {
+    const saved = process.env.API_PROXY_TARGET
+    process.env.API_PROXY_TARGET = `${BACKEND}/api/v1`
+    try {
+      expect(buildTargetUrl(fakeReq('auth/login')).href).toBe(
+        `${BACKEND}/api/v1/auth/login`,
       )
+      expect(buildTargetUrl(fakeReq('')).href).toBe(`${BACKEND}/api/v1/`)
+
+      for (const escapePath of [
+        '../admin',
+        '../../admin',
+        '%2e%2e/admin',
+        '%2e%2e/%2e%2e/admin',
+        'v1/../../admin',
+      ]) {
+        expect(() => buildTargetUrl(fakeReq(escapePath))).toThrow(
+          'Invalid proxy path',
+        )
+      }
     } finally {
       process.env.API_PROXY_TARGET = saved
     }
@@ -91,5 +125,197 @@ describe('buildTargetUrl — edge cases', () => {
   it('handles empty path gracefully', () => {
     const target = buildTargetUrl(fakeReq(''))
     expect(target.origin).toBe(new URL(BACKEND).origin)
+  })
+})
+
+function createMockReq(path, { method = 'GET', headers = {}, body, streamError } = {}) {
+  const req = new EventEmitter()
+  req.url = `/api/proxy?path=${encodeURIComponent(path)}`
+  req.method = method
+  req.headers = headers
+
+  if (!['GET', 'HEAD'].includes(method)) {
+    queueMicrotask(() => {
+      if (streamError) {
+        req.emit('error', streamError)
+        return
+      }
+      if (body !== undefined) {
+        req.emit('data', Buffer.from(body))
+      }
+      req.emit('end')
+    })
+  }
+
+  return req
+}
+
+function createMockRes() {
+  const headers = new Map()
+  return {
+    statusCode: 200,
+    body: undefined,
+    setHeader(name, value) {
+      headers.set(name.toLowerCase(), value)
+    },
+    getHeader(name) {
+      return headers.get(name.toLowerCase())
+    },
+    end(chunk) {
+      this.body = chunk
+    },
+    json() {
+      return JSON.parse(Buffer.isBuffer(this.body) ? this.body.toString('utf8') : this.body)
+    },
+  }
+}
+
+describe('handler', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns 502 JSON when upstream fetch throws', async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('auth/login')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+    expect(res.statusCode).toBe(502)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.json()).toEqual({ detail: 'Backend service unavailable' })
+  })
+
+  it('returns 504 JSON when upstream fetch rejects with TimeoutError', async () => {
+    const timeoutErr = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    const fetchMock = vi.fn().mockRejectedValueOnce(timeoutErr)
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('auth/login')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(504)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.json()).toEqual({ detail: 'Backend request timed out' })
+  })
+
+  it('returns 502 JSON without throwing when response.arrayBuffer() rejects', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers({ 'x-upstream': '1', 'content-type': 'text/plain' }),
+      arrayBuffer: vi.fn().mockRejectedValueOnce(new Error('stream aborted')),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests')
+    const res = createMockRes()
+
+    await expect(handler(req, res)).resolves.toBeUndefined()
+    expect(res.statusCode).toBe(502)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.getHeader('x-upstream')).toBeUndefined()
+    expect(res.json()).toEqual({ detail: 'Backend service unavailable' })
+  })
+
+  it('returns 504 JSON without throwing when response.arrayBuffer() rejects with TimeoutError', async () => {
+    const timeoutErr = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      arrayBuffer: vi.fn().mockRejectedValueOnce(timeoutErr),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests')
+    const res = createMockRes()
+
+    await expect(handler(req, res)).resolves.toBeUndefined()
+    expect(res.statusCode).toBe(504)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.json()).toEqual({ detail: 'Backend request timed out' })
+  })
+
+  it('returns 502 JSON when reading the request body fails', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('auth/login', {
+      method: 'POST',
+      streamError: new Error('client disconnected'),
+    })
+    const res = createMockRes()
+
+    await expect(handler(req, res)).resolves.toBeUndefined()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(res.statusCode).toBe(502)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.json()).toEqual({ detail: 'Backend service unavailable' })
+  })
+
+  it('returns 500 JSON without leaking env var names when proxy target is missing', async () => {
+    const savedTarget = process.env.API_PROXY_TARGET
+    const savedBackend = process.env.BACKEND_URL
+    delete process.env.API_PROXY_TARGET
+    delete process.env.BACKEND_URL
+    try {
+      const req = createMockReq('auth/login')
+      const res = createMockRes()
+
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(500)
+      expect(res.getHeader('content-type')).toBe('application/json')
+      const payload = res.json()
+      expect(payload).toEqual({ detail: 'Proxy is not configured' })
+      expect(payload.detail).not.toMatch(/API_PROXY_TARGET|BACKEND_URL/)
+    } finally {
+      if (savedTarget !== undefined) process.env.API_PROXY_TARGET = savedTarget
+      if (savedBackend !== undefined) process.env.BACKEND_URL = savedBackend
+    }
+  })
+
+  it('returns 400 JSON for an invalid proxy path', async () => {
+    const req = createMockReq('http://attacker.example.com/steal')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(400)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.json()).toEqual({ detail: 'Invalid proxy path' })
+  })
+
+  it('forwards status, headers, and body on upstream success', async () => {
+    const payload = Buffer.from(JSON.stringify({ ok: true }))
+    const responseHeaders = new Headers({ 'content-type': 'application/json', 'x-req-id': '42' })
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 201,
+      headers: responseHeaders,
+      arrayBuffer: vi.fn().mockResolvedValueOnce(
+        payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+      ),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"email":"a@b.com"}',
+    })
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(201)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.getHeader('x-req-id')).toBe('42')
+    expect(res.json()).toEqual({ ok: true })
   })
 })
