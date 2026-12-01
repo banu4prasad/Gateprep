@@ -149,6 +149,7 @@ class Settings(BaseSettings):
     CLOUDINARY_CLOUD_NAME: str = ""
     CLOUDINARY_API_KEY: str = ""
     CLOUDINARY_API_SECRET: str = ""
+    PROXY_SHARED_SECRET: str = ""
 
     @model_validator(mode="after")
     def _validate_secret_key(self) -> "Settings":

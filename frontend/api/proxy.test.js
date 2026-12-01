@@ -318,4 +318,109 @@ describe('handler', () => {
     expect(res.getHeader('x-req-id')).toBe('42')
     expect(res.json()).toEqual({ ok: true })
   })
+
+  it('forwards X-Proxy-Secret and X-Client-IP from x-real-ip when configured', async () => {
+    const savedSecret = process.env.PROXY_SHARED_SECRET
+    process.env.PROXY_SHARED_SECRET = 'shared-proxy-secret'
+    try {
+      const payload = Buffer.from(JSON.stringify({ ok: true }))
+      const fetchMock = vi.fn().mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        arrayBuffer: vi.fn().mockResolvedValueOnce(
+          payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+        ),
+      })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const req = createMockReq('auth/login', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': '203.0.113.88',
+          'x-client-ip': '198.51.100.1',
+          'x-proxy-secret': 'spoofed-secret',
+        },
+        body: '{}',
+      })
+      const res = createMockRes()
+
+      await handler(req, res)
+
+      const forwardedHeaders = fetchMock.mock.calls[0][1].headers
+      expect(forwardedHeaders.get('x-proxy-secret')).toBe('shared-proxy-secret')
+      expect(forwardedHeaders.get('x-client-ip')).toBe('203.0.113.88')
+    } finally {
+      if (savedSecret === undefined) delete process.env.PROXY_SHARED_SECRET
+      else process.env.PROXY_SHARED_SECRET = savedSecret
+    }
+  })
+
+  it('strips client-supplied X-Proxy-Secret and X-Client-IP when unconfigured or x-real-ip missing', async () => {
+    const savedSecret = process.env.PROXY_SHARED_SECRET
+    delete process.env.PROXY_SHARED_SECRET
+    try {
+      const payload = Buffer.from(JSON.stringify({ ok: true }))
+      const fetchMock = vi.fn().mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        arrayBuffer: vi.fn().mockResolvedValueOnce(
+          payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+        ),
+      })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const req = createMockReq('auth/login', {
+        method: 'GET',
+        headers: {
+          'x-client-ip': '198.51.100.1',
+          'x-proxy-secret': 'spoofed-secret',
+        },
+      })
+      const res = createMockRes()
+
+      await handler(req, res)
+
+      const forwardedHeaders = fetchMock.mock.calls[0][1].headers
+      expect(forwardedHeaders.get('x-proxy-secret')).toBeNull()
+      expect(forwardedHeaders.get('x-client-ip')).toBeNull()
+    } finally {
+      if (savedSecret === undefined) delete process.env.PROXY_SHARED_SECRET
+      else process.env.PROXY_SHARED_SECRET = savedSecret
+    }
+  })
+
+  it('strips spoofed headers and omits proxy auth headers when x-real-ip is absent even if secret is set', async () => {
+    const savedSecret = process.env.PROXY_SHARED_SECRET
+    process.env.PROXY_SHARED_SECRET = 'shared-proxy-secret'
+    try {
+      const payload = Buffer.from(JSON.stringify({ ok: true }))
+      const fetchMock = vi.fn().mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        arrayBuffer: vi.fn().mockResolvedValueOnce(
+          payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+        ),
+      })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const req = createMockReq('auth/login', {
+        method: 'GET',
+        headers: {
+          'x-client-ip': '198.51.100.1',
+          'x-proxy-secret': 'spoofed-secret',
+        },
+      })
+      const res = createMockRes()
+
+      await handler(req, res)
+
+      const forwardedHeaders = fetchMock.mock.calls[0][1].headers
+      expect(forwardedHeaders.get('x-proxy-secret')).toBeNull()
+      expect(forwardedHeaders.get('x-client-ip')).toBeNull()
+    } finally {
+      if (savedSecret === undefined) delete process.env.PROXY_SHARED_SECRET
+      else process.env.PROXY_SHARED_SECRET = savedSecret
+    }
+  })
 })
