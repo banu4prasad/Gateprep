@@ -1,8 +1,9 @@
 import json
 import logging
+from collections.abc import Sequence
 from typing import Any, List
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -22,6 +23,54 @@ from .schemas import QuestionFileImport, QuestionIn, QuestionsBulk
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+VALID_OPTION_TARGETS = {"A", "B", "C", "D"}
+
+
+def _safe_delete_images(public_ids: Sequence[str | None]) -> None:
+    """Delete Cloudinary assets by public ID, logging instead of propagating errors."""
+    for public_id in dict.fromkeys(pid for pid in public_ids if pid):
+        try:
+            delete_image(public_id)
+        except Exception:
+            logger.exception("Failed to delete Cloudinary asset %s", public_id)
+
+
+def _normalize_image_target(target: str) -> str:
+    """Validate and normalize an image target ('question' or 'A'/'B'/'C'/'D')."""
+    if target == "question":
+        return "question"
+    upper = target.upper()
+    if upper in VALID_OPTION_TARGETS:
+        return upper
+    raise HTTPException(
+        status_code=400, detail="target must be 'question' or A/B/C/D"
+    )
+
+
+def _collect_option_image_public_ids(option_images: dict | None) -> list[str]:
+    """Return deduplicated Cloudinary public IDs from a question's option_images."""
+    public_ids: list[str] = []
+    for image_url in (option_images or {}).values():
+        public_id = cloudinary_public_id_from_url(image_url)
+        if public_id and public_id not in public_ids:
+            public_ids.append(public_id)
+    return public_ids
+
+
+def _collect_question_image_public_ids(question: Question) -> list[str]:
+    """Return deduplicated Cloudinary public IDs for a question and its options."""
+    candidates = [
+        question.question_image_id,
+        *_collect_option_image_public_ids(question.option_images),
+    ]
+    return list(dict.fromkeys(pid for pid in candidates if pid))
+
+
+def _test_exists(db: Session, test_id: int) -> bool:
+    """Check whether a Test exists without leaving a read transaction open."""
+    exists = db.query(Test.id).filter(Test.id == test_id).first() is not None
+    db.rollback()
+    return exists
 
 def _questions_from_json_root(data: Any) -> list[Any]:
     if isinstance(data, list):
@@ -92,10 +141,11 @@ def _insert_questions(
         total_marks += q.marks
     return total_marks
 
-def _apply_question_payload(question: Question, payload: QuestionIn) -> None:
-    """Apply payload fields onto an existing Question, including NAT cleanup."""
+def _apply_question_payload(question: Question, payload: QuestionIn) -> list[str]:
+    """Apply payload fields onto an existing Question and return stale image IDs."""
+    stale_image_ids: list[str] = []
     if payload.question_type == "nat":
-        _delete_option_images(question.option_images)
+        stale_image_ids = _collect_option_image_public_ids(question.option_images)
     question.question_type = QuestionType(payload.question_type)
     question.question_text = payload.question_text
     question.options = payload.options
@@ -106,21 +156,17 @@ def _apply_question_payload(question: Question, payload: QuestionIn) -> None:
     question.topic = payload.topic
     if question.question_type == QuestionType.nat:
         question.option_images = None
+    return stale_image_ids
 
 
-def _delete_option_images(option_images: dict | None) -> None:
-    """Delete Cloudinary-hosted option images referenced by a question."""
-    deleted_public_ids = set()
-    for image_url in (option_images or {}).values():
-        public_id = cloudinary_public_id_from_url(image_url)
-        if public_id and public_id not in deleted_public_ids:
-            delete_image(public_id)
-            deleted_public_ids.add(public_id)
-
-
-def _recalculate_test_marks(test: Test, old_marks: float, new_marks: float) -> None:
-    """Adjust the test's total_marks after a question's marks change."""
-    test.total_marks = (test.total_marks or 0.0) - old_marks + new_marks
+def _sum_test_marks(db: Session, test_id: int) -> float:
+    """Compute the authoritative total_marks for a test from its Question rows."""
+    return float(
+        db.query(func.coalesce(func.sum(Question.marks), 0.0))
+        .filter(Question.test_id == test_id)
+        .scalar()
+        or 0.0
+    )
 
 
 
@@ -178,9 +224,13 @@ def _validate_raw_questions(raw_questions: list) -> list[QuestionFileImport]:
     return validated
 
 def _persist_imported_questions(
-    db: Session, test: Test, questions: list[QuestionFileImport]
+    db: Session, test_id: int, questions: list[QuestionFileImport]
 ) -> tuple[int, int]:
-    """Bulk-insert validated questions into a test. Returns (imported_count, new_total)."""
+    """Bulk-insert validated questions into a locked test. Returns (imported_count, new_total)."""
+    test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Not found")
+
     existing = _get_existing_question_count(db, test.id)
     max_order = _get_max_question_order(db, test.id)
     new_rows = []
@@ -208,9 +258,13 @@ def _persist_imported_questions(
         )
         total_marks += question.marks
 
-    db.add_all(new_rows)
-    test.total_marks = (test.total_marks or 0.0) + total_marks
-    db.commit()
+    try:
+        db.add_all(new_rows)
+        test.total_marks = (test.total_marks or 0.0) + total_marks
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     return len(questions), existing + len(questions)
 
@@ -233,7 +287,7 @@ def add_questions(
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
-    test = db.query(Test).filter(Test.id == test_id).first()
+    test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Not found")
 
@@ -263,9 +317,14 @@ def update_question(
     test_id: int,
     question_id: int,
     payload: QuestionIn,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
+    test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
     q = (
         db.query(Question)
         .filter(Question.id == question_id, Question.test_id == test_id)
@@ -274,16 +333,18 @@ def update_question(
     if not q:
         raise HTTPException(status_code=404, detail="Not found")
 
-    test = db.query(Test).filter(Test.id == test_id).first()
-    if not test:
-        raise HTTPException(status_code=404, detail="Test not found")
+    stale_image_ids = _apply_question_payload(q, payload)
 
-    old_marks = q.marks or 0.0
-    _apply_question_payload(q, payload)
-    _recalculate_test_marks(test, old_marks, payload.marks)
-
-    db.commit()
+    try:
+        db.flush()
+        test.total_marks = _sum_test_marks(db, test_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(q)
+    if stale_image_ids:
+        background_tasks.add_task(_safe_delete_images, stale_image_ids)
     return _question_out(q)
 
 @router.post("/tests/{test_id}/questions/upload-file", status_code=201)
@@ -293,15 +354,18 @@ async def upload_questions_file(
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
-    contents = await read_upload_bytes(file, max_size=50 * 1024 * 1024, allowed_extensions=["json"])
-    raw_questions = _parse_json_bytes(contents)
-    validated = _validate_raw_questions(raw_questions)
-
-    test = db.query(Test).filter(Test.id == test_id).first()
-    if not test:
+    test_exists = await run_in_threadpool(_test_exists, db, test_id)
+    if not test_exists:
         raise HTTPException(status_code=404, detail="Not found")
 
-    imported_count, total_in_test = _persist_imported_questions(db, test, validated)
+    contents = await read_upload_bytes(
+        file, max_size=50 * 1024 * 1024, allowed_extensions=["json"]
+    )
+    raw_questions = await run_in_threadpool(_parse_json_bytes, contents)
+    validated = await run_in_threadpool(_validate_raw_questions, raw_questions)
+    imported_count, total_in_test = await run_in_threadpool(
+        _persist_imported_questions, db, test_id, validated
+    )
 
     return {
         "status": "success",
@@ -313,12 +377,14 @@ async def upload_questions_file(
 @router.post("/questions/{question_id}/image")
 async def upload_question_image(
     question_id: int,
+    background_tasks: BackgroundTasks,
     image: UploadFile = File(...),
     target: str = "question",
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
     """Upload image for a question or option. target='question' or 'A'/'B'/'C'/'D'"""
+    normalized_target = _normalize_image_target(target)
     q = await run_in_threadpool(
         lambda: db.query(Question).filter(Question.id == question_id).first()
     )
@@ -346,57 +412,67 @@ async def upload_question_image(
             detail=f"Image upload failed: {result.get('error', 'Unknown error')}",
         )
 
-    if target == "question":
-        if q.question_image_id:
-            await run_in_threadpool(delete_image, q.question_image_id)
+    old_public_id: str | None = None
+    if normalized_target == "question":
+        old_public_id = q.question_image_id
         q.question_image_url = result["url"]
         q.question_image_id = result["public_id"]
-    elif target.upper() in ["A", "B", "C", "D"]:
-        imgs = dict(q.option_images or {})
-        option_key = target.upper()
-        old_image_url = imgs.get(option_key)
-        old_public_id = cloudinary_public_id_from_url(old_image_url)
-        if old_public_id:
-            await run_in_threadpool(delete_image, old_public_id)
-        imgs[option_key] = result["url"]
-        q.option_images = imgs
     else:
-        raise HTTPException(
-            status_code=400, detail="target must be 'question' or A/B/C/D"
-        )
+        imgs = dict(q.option_images or {})
+        old_public_id = cloudinary_public_id_from_url(imgs.get(normalized_target))
+        imgs[normalized_target] = result["url"]
+        q.option_images = imgs
 
-    await run_in_threadpool(db.commit)
-    return {"url": result["url"], "target": target}
+    try:
+        await run_in_threadpool(db.commit)
+    except Exception:
+        await run_in_threadpool(db.rollback)
+        await run_in_threadpool(_safe_delete_images, [result.get("public_id")])
+        raise
+
+    if old_public_id and old_public_id != result.get("public_id"):
+        background_tasks.add_task(_safe_delete_images, [old_public_id])
+
+    return {"url": result["url"], "target": normalized_target}
 
 @router.delete("/questions/{question_id}/image")
 def delete_question_image(
     question_id: int,
+    background_tasks: BackgroundTasks,
     target: str = "question",
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
+    normalized_target = _normalize_image_target(target)
     q = db.query(Question).filter(Question.id == question_id).first()
     if not q:
         raise HTTPException(status_code=404, detail="Not found")
-    if target == "question":
-        if q.question_image_id:
-            delete_image(q.question_image_id)
+
+    old_public_id: str | None = None
+    if normalized_target == "question":
+        old_public_id = q.question_image_id
         q.question_image_url = None
         q.question_image_id = None
-    elif target.upper() in ["A", "B", "C", "D"]:
+    else:
         imgs = dict(q.option_images or {})
-        old_image_url = imgs.pop(target.upper(), None)
+        old_image_url = imgs.pop(normalized_target, None)
         old_public_id = cloudinary_public_id_from_url(old_image_url)
-        if old_public_id:
-            delete_image(old_public_id)
         q.option_images = imgs
-    db.commit()
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    if old_public_id:
+        background_tasks.add_task(_safe_delete_images, [old_public_id])
     return {"message": "Image deleted"}
 
 @router.delete("/tests/{test_id}/questions/{question_id}")
 def delete_question(
     test_id: int,
     question_id: int,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
@@ -420,17 +496,11 @@ def delete_question(
             detail="Cannot delete a question that has been answered in an attempt",
         )
 
-    test = db.query(Test).filter(Test.id == test_id).first()
+    test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
 
-    image_public_ids = []
-    if q.question_image_id:
-        image_public_ids.append(q.question_image_id)
-    for image_url in (q.option_images or {}).values():
-        public_id = cloudinary_public_id_from_url(image_url)
-        if public_id and public_id not in image_public_ids:
-            image_public_ids.append(public_id)
+    image_public_ids = _collect_question_image_public_ids(q)
 
     deleted_order = q.order_index
     db.delete(q)
@@ -444,12 +514,7 @@ def delete_question(
             {Question.order_index: Question.order_index - 1},
             synchronize_session=False,
         )
-        test.total_marks = (
-            db.query(func.coalesce(func.sum(Question.marks), 0.0))
-            .filter(Question.test_id == test_id)
-            .scalar()
-            or 0.0
-        )
+        test.total_marks = _sum_test_marks(db, test_id)
         remaining_count = (
             db.query(Question.id).filter(Question.test_id == test_id).count()
         )
@@ -464,6 +529,6 @@ def delete_question(
             detail="Cannot delete a question that is referenced by an attempt",
         ) from exc
 
-    for public_id in image_public_ids:
-        delete_image(public_id)
+    if image_public_ids:
+        background_tasks.add_task(_safe_delete_images, image_public_ids)
     return {"message": "Deleted", "reverted_to_draft": reverted_to_draft}
