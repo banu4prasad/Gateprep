@@ -193,3 +193,84 @@ def test_failed_token_issuance_rolls_session_forward(client, db_session, monkeyp
         headers={"Cookie": f"{settings.AUTH_COOKIE_NAME}={initial_cookie}"},
     )
     assert legacy.status_code == 401
+
+
+@pytest.mark.parametrize("bad_name", ["", "   ", "\t\n ", "a" * 101])
+def test_register_rejects_invalid_full_name(client, db_session, bad_name):
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": "invalidname@test.com",
+            "full_name": bad_name,
+            "password": "password123",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_register_strips_full_name_and_allows_100_chars(client, db_session):
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": "bob@test.com",
+            "full_name": "  Bob  ",
+            "password": "password123",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["full_name"] == "Bob"
+    user = db_session.query(User).filter(User.email == "bob@test.com").one()
+    assert user.full_name == "Bob"
+
+    max_name = "a" * 100
+    max_response = client.post(
+        "/auth/register",
+        json={
+            "email": "maxname@test.com",
+            "full_name": max_name,
+            "password": "password123",
+        },
+    )
+    assert max_response.status_code == 200
+    assert max_response.json()["full_name"] == max_name
+
+
+def test_auth_response_models_in_openapi_and_me_shape(client, db_session):
+    schema = fastapi_app.openapi()
+    me_ref = schema["paths"]["/auth/me"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    assert me_ref == "#/components/schemas/MeResponse"
+    me_schema = schema["components"]["schemas"]["MeResponse"]
+    assert set(me_schema["required"]) == {
+        "id",
+        "email",
+        "role",
+        "full_name",
+        "is_active",
+        "profile_photo",
+        "created_at",
+    }
+    assert "type" in me_schema["properties"]["created_at"]
+    assert me_schema["properties"]["created_at"]["type"] == "string"
+
+    logout_schema_ref = schema["paths"]["/auth/logout"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    reset_schema_ref = schema["paths"]["/auth/reset-password"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    assert logout_schema_ref.startswith("#/components/schemas/")
+    assert reset_schema_ref.startswith("#/components/schemas/")
+
+    client.post("/auth/register", json={"email": "me@test.com", "full_name": "Me User", "password": "password123"})
+    me_resp = client.get("/auth/me")
+    assert me_resp.status_code == 200
+    assert set(me_resp.json().keys()) == {
+        "id",
+        "email",
+        "full_name",
+        "role",
+        "is_active",
+        "profile_photo",
+        "created_at",
+    }
+    assert isinstance(me_resp.json()["created_at"], str)
+
+    logout_resp = client.post("/auth/logout")
+    assert logout_resp.status_code == 200
+    assert logout_resp.json() == {"message": "Logged out"}

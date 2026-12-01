@@ -226,21 +226,9 @@ export type LeaderboardEntry = components['schemas']['LeaderboardEntryResponse']
 
 export type LeaderboardResponse = components['schemas']['LeaderboardResponse']
 
-// TODO(response_model): response shape for GET /auth/me.
-export interface MeResponse {
-  id: number
-  email: string
-  full_name: string
-  role: string
-  is_active: boolean
-  profile_photo: string | null
-  created_at: string
-}
-
-// TODO(response_model): response shape for logout and reset-password.
-export interface MessageResponse {
-  message: string
-}
+export type MeResponse = components['schemas']['MeResponse']
+export type LogoutResponse = components['schemas']['LogoutResponse']
+export type ResetPasswordResponse = components['schemas']['ResetPasswordResponse']
 // TODO(response_model): add response models for admin routes.
 export type AdminResponse = unknown
 // TODO(response_model): add response models for bookmark routes.

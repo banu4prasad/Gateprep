@@ -10,7 +10,7 @@ from fastapi import (
     Response,
 )
 from fastapi_cache import FastAPICache
-from pydantic import AfterValidator, BaseModel, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -51,7 +51,10 @@ BcryptPassword = Annotated[
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    full_name: str
+    full_name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
+    ]
     password: BcryptPassword
 
 
@@ -70,6 +73,20 @@ class AuthUserResponse(BaseModel):
     email: EmailStr
     role: str
     full_name: str
+
+
+class MeResponse(AuthUserResponse):
+    is_active: bool
+    profile_photo: Optional[str]
+    created_at: datetime
+
+
+class LogoutResponse(BaseModel):
+    message: str
+
+
+class ResetPasswordResponse(BaseModel):
+    message: str
 
 
 def _utcnow() -> datetime:
@@ -268,7 +285,7 @@ def _invalidate_session(db: Session, token: str) -> None:
         db.commit()
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=LogoutResponse)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     token = request.cookies.get(settings.AUTH_COOKIE_NAME)
     if token:
@@ -365,6 +382,7 @@ def _lookup_valid_reset_token(db: Session, token: str) -> PasswordResetToken:
     reset_token = (
         db.query(PasswordResetToken)
         .filter(PasswordResetToken.token_hash == hash_reset_token(token))
+        .with_for_update()
         .first()
     )
     now = _utcnow()
@@ -394,7 +412,7 @@ def _apply_password_reset(
     db.commit()
 
 
-@router.post("/reset-password")
+@router.post("/reset-password", response_model=ResetPasswordResponse)
 @limiter.limit("3/minute")
 def reset_password(
     request: Request, payload: ResetPasswordRequest, db: Session = Depends(get_db)
@@ -414,7 +432,7 @@ def reset_password(
 # ── Me ────────────────────────────────────────────────────────────
 
 
-@router.get("/me")
+@router.get("/me", response_model=MeResponse)
 def me(current_user: User = Depends(get_current_user)):
     return {
         "id": current_user.id,
