@@ -242,9 +242,13 @@
 
 .math-table {
   width: 100%;
-  margin: 0.5rem 0;
+  margin: 0;
   border-collapse: collapse;
   font-size: 0.875rem;
+}
+
+.math-table thead tr {
+  background: rgba(148, 163, 184, 0.08);
 }
 
 .math-table-row-alt {
@@ -256,6 +260,17 @@
   padding: 0.375rem 0.75rem;
   text-align: left;
   font-family: var(--font-mono);
+}
+
+.code-block {
+  margin: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: rgba(148, 163, 184, 0.12);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.875rem;
+  white-space: pre;
 }
 
 /* ── Component layer ───────────────────────────────────────────── */

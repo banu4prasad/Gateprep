@@ -1,9 +1,10 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { SWRConfig } from 'swr'
 import { Routes, Route } from 'react-router-dom'
-import { AuthProvider } from './context/AuthContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
 import { ProtectedRoute, GuestRoute, HomeRedirect } from './components/shared/ProtectedRoute'
+import { preloadKatex } from './components/shared/katexLoader'
 import Spinner from './components/shared/Spinner'
 import Dashboard from './pages/Dashboard'
 const LoginPage      = lazy(() => import('./pages/Login'))
@@ -38,11 +39,32 @@ const Bookmarks        = lazy(() => import('./pages/Bookmarks'))
 // interval would leave a re-login within that window with no data fetched.
 const SWR_DEFAULTS = { revalidateOnFocus: false } as const
 
+function KatexPreloader(): null {
+  const { user } = useAuth()
+  const shouldPreload = user !== null && (user.role === 'aspirant' || user.role === 'admin')
+
+  useEffect(() => {
+    if (!shouldPreload) return
+    const preload = () => {
+      preloadKatex().catch(() => {})
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(preload, { timeout: 2000 })
+      return () => window.cancelIdleCallback(idleId)
+    }
+    const timerId = window.setTimeout(preload, 200)
+    return () => window.clearTimeout(timerId)
+  }, [shouldPreload])
+
+  return null
+}
+
 export default function App() {
   return (
     <SWRConfig value={SWR_DEFAULTS}>
     <ThemeProvider>
       <AuthProvider>
+        <KatexPreloader />
         <Suspense fallback={
           <div className="min-h-screen" style={{ background: 'var(--bg)' }}>
             <div className="h-14 border-b" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }} />

@@ -48,7 +48,7 @@ const QuestionCard = memo(function QuestionCard({
       >
         <span className="font-mono theme-muted text-sm mt-0.5 w-6 flex-shrink-0">Q{idx + 1}</span>
         <div className="flex-1 min-w-0">
-          <p className="theme-text text-sm line-clamp-2"><MathText>{q.question_text}</MathText></p>
+          <div className="theme-text text-sm line-clamp-2"><MathText>{q.question_text}</MathText></div>
           <div className="flex items-center gap-2 mt-2">
             <Badge variant="outline" className={`text-xs ${typeColor[q.question_type]}`}>{q.question_type.toUpperCase()}</Badge>
             <span className="theme-muted text-xs">{q.marks}M</span>
@@ -101,9 +101,9 @@ const QuestionCard = memo(function QuestionCard({
                             : 'theme-panel-card'
                         }`}
                       >
-                        <p>
+                        <div>
                           <span className="font-mono font-semibold mr-1.5">{letter}.</span><MathText>{option}</MathText>
-                        </p>
+                        </div>
                         <ImageSlot
                           imageUrl={optionImages[letter] || null}
                           ariaLabel={`View option ${letter} image`}
