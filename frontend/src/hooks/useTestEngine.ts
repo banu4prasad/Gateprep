@@ -247,6 +247,7 @@ export default function useTestEngine(): TestEngineResult {
     setFsViolations,
     setShowFsWarning,
     setTabViolations,
+    submitLockRef,
     tabViolRef,
     testIdRef,
   })
