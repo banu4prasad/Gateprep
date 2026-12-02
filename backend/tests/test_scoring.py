@@ -2,7 +2,7 @@ import pytest
 from app.api.routes.tests.result_builder import _evaluate_submission
 from app.api.routes.tests.schemas import AnswerSubmit
 from app.models.models import Question, Test
-from app.services.scoring import _has_at_most_two_decimal_places, evaluate_answer
+from app.services.scoring import evaluate_answer
 
 def make_question(q_type, correct, marks=2.0, negative_marks=0.66) -> Question:
     return Question(
@@ -73,12 +73,12 @@ def test_evaluate_answer_nat_range():
 def test_evaluate_answer_nat_exact():
     q = make_question("nat", "42.5", marks=1.0, negative_marks=0.0)
 
-    # Decimal answers accept the inclusive one-mark range.
+    # Single non-integer NAT keys require exact Decimal equality.
     assert evaluate_answer(q, "42.5") == (True, 1.0)
     assert evaluate_answer(q, "42.50") == (True, 1.0)
-    assert evaluate_answer(q, "43.5") == (True, 1.0)
+    assert evaluate_answer(q, "43.5") == (False, 0.0)
 
-    # Values outside the range are rejected.
+    # Values outside the exact match are rejected.
     assert evaluate_answer(q, "43.51") == (False, 0.0)
 
 
@@ -90,11 +90,12 @@ def test_evaluate_answer_nat_integer_requires_exact_match():
     assert evaluate_answer(q, "10.01") == (False, 0.0)
 
 
-def test_evaluate_answer_nat_accepts_at_most_two_decimal_places():
+def test_evaluate_answer_nat_exact_decimal_without_two_place_limit():
     q = make_question("nat", "43.6", marks=1.0, negative_marks=0.0)
 
     assert evaluate_answer(q, "43.60") == (True, 1.0)
-    assert evaluate_answer(q, "44.60") == (True, 1.0)
+    assert evaluate_answer(q, "43.600") == (True, 1.0)
+    assert evaluate_answer(q, "44.60") == (False, 0.0)
     assert evaluate_answer(q, "44.601") == (False, 0.0)
 
 
@@ -103,7 +104,7 @@ def test_evaluate_answer_nat_small_exact_value_does_not_use_fixed_tolerance():
 
     assert evaluate_answer(q, "0") == (False, 0.0)
     assert evaluate_answer(q, "0.01") == (True, 1.0)
-    assert evaluate_answer(q, "0.02") == (True, 1.0)
+    assert evaluate_answer(q, "0.02") == (False, 0.0)
     assert evaluate_answer(q, "1.02") == (False, 0.0)
 
 
@@ -137,11 +138,6 @@ def test_evaluate_answer_does_not_reward_negative_penalty():
     q = make_question("mcq", "A", marks=1.0, negative_marks=-1.0)
 
     assert evaluate_answer(q, "B") == (False, 0.0)
-
-
-@pytest.mark.parametrize("value", ["NaN", "sNaN", "Infinity", "-Infinity"])
-def test_has_at_most_two_decimal_places_rejects_non_finite_decimals(value):
-    assert _has_at_most_two_decimal_places(value) is False
 
 
 # ---------------------------------------------------------------------------
