@@ -25,6 +25,7 @@ export interface TestAnswerStateResult {
   toggleMSQ: (letter: string) => void
   commitNAT: () => void
   clearResponse: () => void
+  flushCurrentTiming: () => void
   questionStartRef: RefObject<number>
 }
 export default function useTestAnswerState({
@@ -59,6 +60,21 @@ export default function useTestAnswerState({
   }, [answersRef, current, questions, setNatInput])
 
   const questionStartRef = useRef(Date.now())
+
+  const flushCurrentTiming = useCallback(() => {
+    const q = questions[current]
+    if (!q) return
+    const elapsed = Math.floor((Date.now() - questionStartRef.current) / 1000)
+    if (elapsed > 0) {
+      questionStartRef.current += elapsed * 1000
+      const updated = {
+        ...timingsRef.current,
+        [q.id]: (timingsRef.current[q.id] || 0) + elapsed,
+      }
+      timingsRef.current = updated
+      setTimings(updated)
+    }
+  }, [current, questions, timingsRef])
 
   // Per-question elapsed timing effect
   useEffect(() => {
@@ -149,6 +165,7 @@ export default function useTestAnswerState({
     toggleMSQ,
     commitNAT,
     clearResponse,
+    flushCurrentTiming,
     questionStartRef,
   }
 }

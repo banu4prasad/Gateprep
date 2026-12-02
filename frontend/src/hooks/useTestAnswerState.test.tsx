@@ -1,9 +1,13 @@
 import { act, renderHook } from '@testing-library/react'
 import { useRef, useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import useTestAnswerState from './useTestAnswerState'
 import useTestProgress from './useTestProgress'
 import type { TestQuestion } from '@/types/api'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const questions: TestQuestion[] = [
   {
@@ -56,7 +60,7 @@ function useTestNavigationState() {
     visited: answerState.visited,
   })
 
-  return { ...answerState, ...progress, answersRef, current, setCurrent }
+  return { ...answerState, ...progress, answersRef, timingsRef, current, setCurrent }
 }
 
 describe('useTestAnswerState NAT answers', () => {
@@ -130,5 +134,42 @@ describe('useTestAnswerState NAT answers', () => {
     expect(result.current.answers[1]).toBe('42')
     expect(result.current.answers[2]).toBe('B')
     expect(result.current.answersRef.current[2]).toBe('B')
+  })
+})
+
+describe('useTestAnswerState flushCurrentTiming', () => {
+  it('flushes active question timing without double counting on subsequent flushes or navigation', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const { result } = renderHook(() => useTestNavigationState())
+
+    act(() => vi.advanceTimersByTime(5000))
+    act(() => result.current.flushCurrentTiming())
+
+    expect(result.current.timingsRef.current[1]).toBe(5)
+    expect(result.current.timings[1]).toBe(5)
+
+    act(() => result.current.flushCurrentTiming())
+    expect(result.current.timingsRef.current[1]).toBe(5)
+
+    act(() => vi.advanceTimersByTime(3000))
+    act(() => result.current.setCurrent(1))
+
+    expect(result.current.timingsRef.current[1]).toBe(8)
+    expect(result.current.timings[1]).toBe(8)
+  })
+
+  it('preserves sub-second remainder across flushes', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const { result } = renderHook(() => useTestNavigationState())
+
+    act(() => vi.advanceTimersByTime(5600))
+    act(() => result.current.flushCurrentTiming())
+    expect(result.current.timingsRef.current[1]).toBe(5)
+
+    act(() => vi.advanceTimersByTime(400))
+    act(() => result.current.flushCurrentTiming())
+    expect(result.current.timingsRef.current[1]).toBe(6)
   })
 })

@@ -73,6 +73,7 @@ export interface TestSubmissionParams {
   testIdRef: RefObject<string | number | undefined>
   submitLockRef: RefObject<boolean>
   commitNAT: () => void
+  flushCurrentTiming: () => void
 }
 export interface TestSubmissionResult {
   submitting: boolean
@@ -93,6 +94,7 @@ export default function useTestSubmission({
   testIdRef,
   submitLockRef,
   commitNAT,
+  flushCurrentTiming,
 }: TestSubmissionParams): TestSubmissionResult {
   const [submitting, setSubmitting] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
@@ -140,6 +142,7 @@ export default function useTestSubmission({
     }
 
     commitNAT()
+    flushCurrentTiming()
 
     const currentAttempt = attemptRef.current
     const currentAnswers = answersRef.current
@@ -219,7 +222,7 @@ export default function useTestSubmission({
         return
       }
     }
-  }, [isPreview, navigate, attemptRef, answersRef, questionsRef, timingsRef, testIdRef, submitLockRef, commitNAT, waitForRetryDelay])
+  }, [isPreview, navigate, attemptRef, answersRef, questionsRef, timingsRef, testIdRef, submitLockRef, commitNAT, flushCurrentTiming, waitForRetryDelay])
 
   const doSubmitRef = useRef<(auto?: boolean) => Promise<void>>(doSubmitCore)
   useEffect(() => { doSubmitRef.current = doSubmitCore }, [doSubmitCore])

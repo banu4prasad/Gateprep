@@ -42,6 +42,7 @@ function createOptions(overrides: Partial<TestSubmissionParams> = {}): TestSubmi
     testIdRef: { current: 7 },
     submitLockRef: { current: false },
     commitNAT: vi.fn(),
+    flushCurrentTiming: vi.fn(),
     ...overrides,
   }
 }
@@ -144,6 +145,7 @@ describe('useTestSubmission NAT answers', () => {
       testIdRef: { current: 7 },
       submitLockRef: { current: false },
       commitNAT,
+      flushCurrentTiming: vi.fn(),
     }))
 
     await act(async () => result.current.doSubmit())
@@ -151,6 +153,46 @@ describe('useTestSubmission NAT answers', () => {
     expect(commitNAT).toHaveBeenCalledOnce()
     expect(testAPI.submitTest).toHaveBeenCalledWith(7, 3, [
       { question_id: 1, selected_answer: '42', time_spent_seconds: 0 },
+    ])
+  })
+
+  it('flushes active question timing before testAPI.submitTest and includes flushed time in payload', async () => {
+    const timingsRef = { current: {} }
+    const flushCurrentTiming = vi.fn(() => {
+      timingsRef.current = { ...timingsRef.current, 1: 12 }
+    })
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+
+    const options = createOptions({
+      answersRef: { current: { 1: 'A' } },
+      questionsRef: {
+        current: [{
+          id: 1,
+          question_type: 'mcq',
+          question_text: 'MCQ',
+          question_image_url: null,
+          options: ['A', 'B'],
+          option_images: null,
+          order_index: 0,
+          marks: 1,
+          negative_marks: 0,
+          subject: null,
+          topic: null,
+        } satisfies TestQuestion],
+      },
+      timingsRef,
+      flushCurrentTiming,
+    })
+    const { result } = renderHook(() => useTestSubmission(options))
+
+    await act(async () => result.current.doSubmit())
+
+    expect(flushCurrentTiming).toHaveBeenCalledOnce()
+    expect(vi.mocked(flushCurrentTiming).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(testAPI.submitTest).mock.invocationCallOrder[0],
+    )
+    expect(testAPI.submitTest).toHaveBeenCalledWith(7, 3, [
+      { question_id: 1, selected_answer: 'A', time_spent_seconds: 12 },
     ])
   })
 
