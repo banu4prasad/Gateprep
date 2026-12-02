@@ -142,6 +142,7 @@ export default function useTestEngine(): TestEngineResult {
     toggleMSQ,
     commitNAT,
     clearResponse,
+    flushCurrentTiming,
   } = answerState
 
   // --- progress + navigation ---
@@ -226,6 +227,7 @@ export default function useTestEngine(): TestEngineResult {
     testIdRef,
     submitLockRef,
     commitNAT,
+    flushCurrentTiming,
   })
 
   const {
@@ -247,6 +249,7 @@ export default function useTestEngine(): TestEngineResult {
     setFsViolations,
     setShowFsWarning,
     setTabViolations,
+    submitLockRef,
     tabViolRef,
     testIdRef,
   })

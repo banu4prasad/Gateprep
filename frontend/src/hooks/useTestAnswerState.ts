@@ -25,6 +25,7 @@ export interface TestAnswerStateResult {
   toggleMSQ: (letter: string) => void
   commitNAT: () => void
   clearResponse: () => void
+  flushCurrentTiming: () => void
   questionStartRef: RefObject<number>
 }
 export default function useTestAnswerState({
@@ -60,6 +61,25 @@ export default function useTestAnswerState({
 
   const questionStartRef = useRef(Date.now())
 
+  const recordElapsedTiming = useCallback((questionId: number, elapsed: number) => {
+    const updated = {
+      ...timingsRef.current,
+      [questionId]: (timingsRef.current[questionId] || 0) + elapsed,
+    }
+    timingsRef.current = updated
+    setTimings(updated)
+  }, [timingsRef])
+
+  const flushCurrentTiming = useCallback(() => {
+    const q = questions[current]
+    if (!q) return
+    const elapsed = Math.floor((Date.now() - questionStartRef.current) / 1000)
+    if (elapsed > 0) {
+      questionStartRef.current += elapsed * 1000
+      recordElapsedTiming(q.id, elapsed)
+    }
+  }, [current, questions, recordElapsedTiming])
+
   // Per-question elapsed timing effect
   useEffect(() => {
     const q = questions[current]
@@ -68,14 +88,10 @@ export default function useTestAnswerState({
     return () => {
       const elapsed = Math.floor((Date.now() - questionStartRef.current) / 1000)
       if (elapsed > 0) {
-        setTimings(t => {
-          const updated = { ...t, [q.id]: (t[q.id] || 0) + elapsed }
-          timingsRef.current = updated
-          return updated
-        })
+        recordElapsedTiming(q.id, elapsed)
       }
     }
-  }, [current, questions, timingsRef])
+  }, [current, questions, recordElapsedTiming])
 
   // Visited tracking effect (before paint so palette counts stay in sync)
   useLayoutEffect(() => {
@@ -83,33 +99,47 @@ export default function useTestAnswerState({
     if (q) setVisited(v => (v.has(q.id) ? v : new Set([...v, q.id])))
   }, [current, questions])
 
-  // NAT input sync effect
+  const currentQuestionId = currentQuestion?.id
+  const currentQuestionType = currentQuestion?.question_type
+
+  // NAT input sync on question switch
   useEffect(() => {
-    const q = questions[current]
-    if (q?.question_type === 'nat') {
-      const value = answers[q.id] || ''
-      setNatInput(value)
+    if (currentQuestionType === 'nat' && currentQuestionId !== undefined) {
+      setNatInput(answersRef.current[currentQuestionId] || '')
     }
-  }, [current, questions, answers, setNatInput])
+  }, [currentQuestionId, currentQuestionType, answersRef, setNatInput])
+
+  // NAT input sync when the current NAT saved answer changes externally
+  const savedAnswer =
+    currentQuestionType === 'nat' && currentQuestionId !== undefined
+      ? (answers[currentQuestionId] || '')
+      : undefined
+  useEffect(() => {
+    if (savedAnswer !== undefined && natInputRef.current.trim() !== savedAnswer) {
+      setNatInput(savedAnswer)
+    }
+  }, [savedAnswer, setNatInput])
 
   const setMCQ = useCallback((letter: string) => {
     if (!currentQuestion) return
-    setAnswers(a => {
-      const updated = { ...a, [currentQuestion.id]: a[currentQuestion.id] === letter ? undefined : letter }
-      answersRef.current = updated
-      return updated
-    })
+    const updated = {
+      ...answersRef.current,
+      [currentQuestion.id]: answersRef.current[currentQuestion.id] === letter ? undefined : letter,
+    }
+    answersRef.current = updated
+    setAnswers(updated)
   }, [currentQuestion, answersRef])
 
   const toggleMSQ = useCallback((letter: string) => {
     if (!currentQuestion) return
-    setAnswers(a => {
-      const cur = (a[currentQuestion.id] || '').split(',').filter(Boolean)
-      const next = cur.includes(letter) ? cur.filter(l => l !== letter) : [...cur, letter].sort()
-      const updated = { ...a, [currentQuestion.id]: next.join(',') || undefined }
-      answersRef.current = updated
-      return updated
-    })
+    const cur = (answersRef.current[currentQuestion.id] || '').split(',').filter(Boolean)
+    const next = cur.includes(letter) ? cur.filter(l => l !== letter) : [...cur, letter].sort()
+    const updated = {
+      ...answersRef.current,
+      [currentQuestion.id]: next.join(',') || undefined,
+    }
+    answersRef.current = updated
+    setAnswers(updated)
   }, [currentQuestion, answersRef])
 
   const commitNAT = useCallback(() => {
@@ -124,14 +154,12 @@ export default function useTestAnswerState({
 
   const clearResponse = useCallback(() => {
     if (!currentQuestion) return
-    setAnswers(a => {
-      const n = { ...a }
-      delete n[currentQuestion.id]
-      answersRef.current = n
-      return n
-    })
+    const updated = { ...answersRef.current }
+    delete updated[currentQuestion.id]
+    answersRef.current = updated
+    setAnswers(updated)
     setNatInput('')
-  }, [currentQuestion, answersRef])
+  }, [currentQuestion, answersRef, setNatInput])
 
   return {
     answers,
@@ -149,6 +177,7 @@ export default function useTestAnswerState({
     toggleMSQ,
     commitNAT,
     clearResponse,
+    flushCurrentTiming,
     questionStartRef,
   }
 }
