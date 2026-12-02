@@ -8,6 +8,24 @@ type Identifier = string | number | null | undefined
 
 const VIOLATION_PERSIST_TIMEOUT_MS = 2000
 
+const TEXT_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+])
+
+function isTextEditableTarget(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return true
+  if (target instanceof HTMLInputElement) {
+    return TEXT_INPUT_TYPES.has(target.type.toLowerCase())
+  }
+  return false
+}
+
 interface ViolationIdentifiers {
   testId: string | number
   attemptId: string | number
@@ -28,6 +46,7 @@ async function submitAfterViolationPersist(
   request: Promise<unknown>,
   isCancelled: () => boolean,
   pendingCleanups: Set<() => void>,
+  autoSubmitPendingRef: RefObject<boolean>,
   doSubmitRef: RefObject<(auto?: boolean) => void>,
 ): Promise<void> {
   let timeoutId: ReturnType<typeof window.setTimeout> | undefined
@@ -37,17 +56,24 @@ async function submitAfterViolationPersist(
       timeoutId = undefined
     }
   }
+  const cleanup = () => {
+    clearTimer()
+    autoSubmitPendingRef.current = false
+  }
   const settled = Promise.resolve(request).then(() => undefined, () => undefined)
   const timedOut = new Promise<void>(resolve => {
     timeoutId = window.setTimeout(resolve, VIOLATION_PERSIST_TIMEOUT_MS)
   })
-  pendingCleanups.add(clearTimer)
+  pendingCleanups.add(cleanup)
 
   try {
     await Promise.race([settled, timedOut])
   } finally {
     clearTimer()
-    pendingCleanups.delete(clearTimer)
+    pendingCleanups.delete(cleanup)
+    if (!isCancelled()) {
+      autoSubmitPendingRef.current = false
+    }
   }
 
   if (!isCancelled()) {
@@ -64,6 +90,7 @@ interface DispatchViolationParams {
   isPreview: boolean
   isCancelled: () => boolean
   pendingCleanups: Set<() => void>
+  autoSubmitPendingRef: RefObject<boolean>
   doSubmitRef: RefObject<(auto?: boolean) => void>
 }
 
@@ -76,6 +103,7 @@ function dispatchViolation({
   isPreview,
   isCancelled,
   pendingCleanups,
+  autoSubmitPendingRef,
   doSubmitRef,
 }: DispatchViolationParams): void {
   if (next >= 3) {
@@ -91,7 +119,14 @@ function dispatchViolation({
       if (!isCancelled()) doSubmitRef.current(true)
       return
     }
-    void submitAfterViolationPersist(request, isCancelled, pendingCleanups, doSubmitRef)
+    autoSubmitPendingRef.current = true
+    void submitAfterViolationPersist(
+      request,
+      isCancelled,
+      pendingCleanups,
+      autoSubmitPendingRef,
+      doSubmitRef,
+    )
     return
   }
 
@@ -128,6 +163,7 @@ export default function useAntiCheat({
   testIdRef,
 }: AntiCheatParams): void {
   const fullscreenExitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const autoSubmitPendingRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -135,7 +171,7 @@ export default function useAntiCheat({
 
     const recordFullscreenViolation = () => {
       fullscreenExitTimeoutRef.current = null
-      if (submitLockRef.current) return
+      if (submitLockRef.current || autoSubmitPendingRef.current) return
       if (document.fullscreenElement) return
       const identifiers = getIdentifiers(testIdRef.current, attemptRef.current?.id)
       if (!identifiers) return
@@ -153,6 +189,7 @@ export default function useAntiCheat({
         isPreview,
         isCancelled: () => cancelled,
         pendingCleanups,
+        autoSubmitPendingRef,
         doSubmitRef,
       })
     }
@@ -165,7 +202,7 @@ export default function useAntiCheat({
         }
         return
       }
-      if (submitLockRef.current) return
+      if (submitLockRef.current || autoSubmitPendingRef.current) return
       if (!getIdentifiers(testIdRef.current, attemptRef.current?.id)) return
       if (!loadedRef.current) return
 
@@ -194,7 +231,7 @@ export default function useAntiCheat({
     const pendingCleanups = new Set<() => void>()
 
     const handleVisibility = () => {
-      if (submitLockRef.current) return
+      if (submitLockRef.current || autoSubmitPendingRef.current) return
       const identifiers = getIdentifiers(testIdRef.current, attemptRef.current?.id)
       if (!identifiers) return
       if (!document.hidden || !loadedRef.current) return
@@ -217,6 +254,7 @@ export default function useAntiCheat({
         isPreview,
         isCancelled: () => cancelled,
         pendingCleanups,
+        autoSubmitPendingRef,
         doSubmitRef,
       })
     }
@@ -250,10 +288,7 @@ export default function useAntiCheat({
     const preventKeys = (event: KeyboardEvent) => {
       if (!event.ctrlKey && !event.metaKey) return
       const key = event.key.toLowerCase()
-      if (
-        key === 'a' &&
-        (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
-      ) {
+      if (key === 'a' && isTextEditableTarget(event.target)) {
         return
       }
       if (['c', 'v', 'a', 'u'].includes(key)) {

@@ -244,31 +244,52 @@ describe('useAntiCheat keyboard restrictions', () => {
     unmount()
   })
 
-  it('allows Ctrl+A and Cmd+A inside input and textarea elements while blocking them on document', () => {
+  it('allows Ctrl+A and Cmd+A inside text-like input and textarea elements while blocking them on checkboxes, radios, and document', () => {
     const { unmount } = renderHook(() => useAntiCheat(createOptions()))
-    const input = document.createElement('input')
+    const textInput = document.createElement('input')
+    const numberInput = document.createElement('input')
+    numberInput.type = 'number'
+    const checkboxInput = document.createElement('input')
+    checkboxInput.type = 'checkbox'
+    const radioInput = document.createElement('input')
+    radioInput.type = 'radio'
     const textarea = document.createElement('textarea')
-    document.body.append(input, textarea)
+    document.body.append(textInput, numberInput, checkboxInput, radioInput, textarea)
 
     try {
-      const ctrlAInput = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
-      const cmdAInput = new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true })
+      const ctrlAText = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
+      const cmdAText = new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true })
+      const ctrlANumber = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
+      const ctrlACheckbox = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
+      const cmdACheckbox = new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true })
+      const ctrlARadio = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
       const ctrlATextarea = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
       const ctrlADocument = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, cancelable: true })
 
       act(() => {
-        input.dispatchEvent(ctrlAInput)
-        input.dispatchEvent(cmdAInput)
+        textInput.dispatchEvent(ctrlAText)
+        textInput.dispatchEvent(cmdAText)
+        numberInput.dispatchEvent(ctrlANumber)
+        checkboxInput.dispatchEvent(ctrlACheckbox)
+        checkboxInput.dispatchEvent(cmdACheckbox)
+        radioInput.dispatchEvent(ctrlARadio)
         textarea.dispatchEvent(ctrlATextarea)
         document.dispatchEvent(ctrlADocument)
       })
 
-      expect(ctrlAInput.defaultPrevented).toBe(false)
-      expect(cmdAInput.defaultPrevented).toBe(false)
+      expect(ctrlAText.defaultPrevented).toBe(false)
+      expect(cmdAText.defaultPrevented).toBe(false)
+      expect(ctrlANumber.defaultPrevented).toBe(false)
+      expect(ctrlACheckbox.defaultPrevented).toBe(true)
+      expect(cmdACheckbox.defaultPrevented).toBe(true)
+      expect(ctrlARadio.defaultPrevented).toBe(true)
       expect(ctrlATextarea.defaultPrevented).toBe(false)
       expect(ctrlADocument.defaultPrevented).toBe(true)
     } finally {
-      input.remove()
+      textInput.remove()
+      numberInput.remove()
+      checkboxInput.remove()
+      radioInput.remove()
       textarea.remove()
       unmount()
     }
@@ -586,6 +607,73 @@ describe('useAntiCheat 3rd violation persistence, debounce, and submit lock', ()
 
     expect(options.fsViolRef.current).toBe(0)
     expect(testAPI.updateViolations).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('suppresses subsequent tab and fullscreen violations while the 3rd tab violation PATCH wait is in flight', async () => {
+    vi.useFakeTimers()
+    let resolvePatch!: (value: ApiResponse<ViolationUpdateResponse>) => void
+    vi.mocked(testAPI.updateViolations).mockReturnValueOnce(
+      new Promise(resolve => { resolvePatch = resolve }),
+    )
+    const options = createOptions({ tabViolRef: { current: 2 } })
+    const { unmount } = renderHook(() => useAntiCheat(options))
+    setDocumentHidden(true)
+
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(options.tabViolRef.current).toBe(3)
+    expect(testAPI.updateViolations).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledTimes(1)
+
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    dispatchFullscreenExit()
+
+    expect(options.tabViolRef.current).toBe(3)
+    expect(options.fsViolRef.current).toBe(0)
+    expect(options.setShowFsWarning).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(testAPI.updateViolations).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolvePatch(violationResponse())
+      await Promise.resolve()
+    })
+    expect(options.doSubmitRef.current).toHaveBeenCalledExactlyOnceWith(true)
+
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(options.tabViolRef.current).toBe(4)
+
+    unmount()
+  })
+
+  it('suppresses visibility violations while the 3rd fullscreen violation PATCH wait is in flight', async () => {
+    vi.useFakeTimers()
+    let resolvePatch!: (value: ApiResponse<ViolationUpdateResponse>) => void
+    vi.mocked(testAPI.updateViolations).mockReturnValueOnce(
+      new Promise(resolve => { resolvePatch = resolve }),
+    )
+    const options = createOptions({ fsViolRef: { current: 2 } })
+    const { unmount } = renderHook(() => useAntiCheat(options))
+
+    dispatchFullscreenExit()
+    expect(options.fsViolRef.current).toBe(3)
+    expect(testAPI.updateViolations).toHaveBeenCalledTimes(1)
+
+    setDocumentHidden(true)
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+
+    expect(options.tabViolRef.current).toBe(0)
+    expect(options.fsViolRef.current).toBe(3)
+    expect(toast).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(testAPI.updateViolations).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolvePatch(violationResponse())
+      await Promise.resolve()
+    })
+    expect(options.doSubmitRef.current).toHaveBeenCalledExactlyOnceWith(true)
     unmount()
   })
 })
