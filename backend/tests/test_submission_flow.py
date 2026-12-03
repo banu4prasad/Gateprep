@@ -17,6 +17,7 @@ from app.models.models import (
     TestStatus,
     TestAttempt,
     UserAnswer,
+    PracticeAttemptCounter,
 )
 from app.core.security import hash_password, create_access_token
 from app.core.config import settings
@@ -517,3 +518,295 @@ def test_test_result_retrieval(client, db_session, test_data):
     response = client.get(f"/tests/attempt/{attempt_id}/result", cookies=_auth_cookie(test_data['user'], db_session))
     assert response.status_code == 200
     assert response.json()["score"] == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Characterization tests (C1): pin current attempts.py behavior on main
+# ---------------------------------------------------------------------------
+
+
+def test_characterization_in_time_first_submit(client, db_session, test_data):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1, _, _, q4 = test_data["questions"]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    response = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/submit",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 15},
+                {"question_id": q4.id, "selected_answer": "42", "time_spent_seconds": 20},
+            ]
+        },
+        cookies=cookies,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["persisted"] is True
+    assert body["status"] == "submitted"
+    assert body["score"] == 2.0
+    assert body["submitted_at"] is not None
+
+    attempt = db_session.get(TestAttempt, attempt_id)
+    assert attempt is not None
+    assert attempt.status == TestStatus.submitted
+    assert attempt.score == 2.0
+    assert attempt.submitted_at is not None
+    assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 4
+
+
+def test_characterization_in_time_practice_submit(client, db_session, test_data):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1 = test_data["questions"][0]
+
+    first_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    assert (
+        client.post(
+            f"/tests/{test.id}/attempt/{first_id}/submit",
+            json={"answers": []},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+
+    practice_start = client.post(f"/tests/{test.id}/start", cookies=cookies).json()
+    practice_id = practice_start["id"]
+    assert practice_start["attempt_number"] == 2
+
+    response = client.post(
+        f"/tests/{test.id}/attempt/{practice_id}/submit",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 10}
+            ]
+        },
+        cookies=cookies,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["persisted"] is False
+    assert body["id"] == f"practice-{practice_id}"
+    assert body["result"]["score"] == 1.0
+    assert body["result"]["counts_for_leaderboard"] is False
+    assert db_session.get(TestAttempt, practice_id) is None
+    counter = (
+        db_session.query(PracticeAttemptCounter)
+        .filter_by(user_id=test_data["user"].id, test_id=test.id)
+        .one()
+    )
+    assert counter.count == 1
+
+
+def test_characterization_late_first_submit_with_saved_answers(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1 = test_data["questions"][0]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    save_resp = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/save",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 12}
+            ]
+        },
+        cookies=cookies,
+    )
+    assert save_resp.status_code == 200
+    assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 1
+
+    attempt = db_session.get(TestAttempt, attempt_id)
+    assert attempt is not None
+    attempt.started_at -= (
+        timedelta(minutes=60) + SUBMISSION_GRACE_PERIOD + timedelta(seconds=5)
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/submit",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 12}
+            ]
+        },
+        cookies=cookies,
+    )
+
+    assert response.status_code == 400
+    assert (
+        response.json()["detail"] == "Test attempt expired. Please start a new attempt."
+    )
+    assert db_session.get(TestAttempt, attempt_id) is None
+    assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 0
+
+
+def test_characterization_late_first_submit_without_saved_rows(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    attempt = db_session.get(TestAttempt, attempt_id)
+    assert attempt is not None
+    attempt.started_at -= (
+        timedelta(minutes=60) + SUBMISSION_GRACE_PERIOD + timedelta(seconds=5)
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/submit",
+        json={"answers": []},
+        cookies=cookies,
+    )
+
+    assert response.status_code == 400
+    assert (
+        response.json()["detail"] == "Test attempt expired. Please start a new attempt."
+    )
+    assert db_session.get(TestAttempt, attempt_id) is None
+
+
+def test_characterization_late_practice_submit(client, db_session, test_data):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1 = test_data["questions"][0]
+
+    first_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    assert (
+        client.post(
+            f"/tests/{test.id}/attempt/{first_id}/submit",
+            json={"answers": []},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+
+    practice_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    practice_attempt = db_session.get(TestAttempt, practice_id)
+    assert practice_attempt is not None
+    practice_attempt.started_at -= (
+        timedelta(minutes=60) + SUBMISSION_GRACE_PERIOD + timedelta(seconds=5)
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/tests/{test.id}/attempt/{practice_id}/submit",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 10}
+            ]
+        },
+        cookies=cookies,
+    )
+
+    assert response.status_code == 400
+    assert (
+        response.json()["detail"] == "Test attempt expired. Please start a new attempt."
+    )
+    assert db_session.get(TestAttempt, practice_id) is None
+    counter = (
+        db_session.query(PracticeAttemptCounter)
+        .filter_by(user_id=test_data["user"].id, test_id=test.id)
+        .one_or_none()
+    )
+    assert counter is None
+
+
+def test_characterization_save_answers_on_active_attempt(client, db_session, test_data):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1, q2 = test_data["questions"][:2]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    resp1 = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/save",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 10},
+                {"question_id": q2.id, "selected_answer": "A", "time_spent_seconds": 20},
+            ]
+        },
+        cookies=cookies,
+    )
+    assert resp1.status_code == 200
+    assert resp1.json() == {"message": "Saved"}
+    assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 2
+
+    resp2 = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/save",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "C", "time_spent_seconds": 30}
+            ]
+        },
+        cookies=cookies,
+    )
+    assert resp2.status_code == 200
+    assert resp2.json() == {"message": "Saved"}
+    rows = db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).all()
+    assert [(row.question_id, row.selected_answer, row.time_spent_seconds) for row in rows] == [
+        (q1.id, "C", 30)
+    ]
+
+
+def test_characterization_get_questions_after_expiry_returns_200(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    attempt = db_session.get(TestAttempt, attempt_id)
+    assert attempt is not None
+    attempt.started_at -= timedelta(hours=2)
+    db_session.commit()
+
+    response = client.get(
+        f"/tests/{test.id}/attempt/{attempt_id}/questions",
+        cookies=cookies,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == len(test_data["questions"])
+
+
+def test_characterization_resubmit_already_submitted_returns_400(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1 = test_data["questions"][0]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    first_submit = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/submit",
+        json={
+            "answers": [
+                {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 10}
+            ]
+        },
+        cookies=cookies,
+    )
+    assert first_submit.status_code == 200
+    assert first_submit.json()["score"] == 1.0
+
+    second_submit = client.post(
+        f"/tests/{test.id}/attempt/{attempt_id}/submit",
+        json={"answers": []},
+        cookies=cookies,
+    )
+    assert second_submit.status_code == 400
+    assert second_submit.json()["detail"] == "Already submitted"
+
+    attempt = db_session.get(TestAttempt, attempt_id)
+    assert attempt is not None
+    assert attempt.status == TestStatus.submitted
+    assert attempt.score == 1.0
+    assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 4
