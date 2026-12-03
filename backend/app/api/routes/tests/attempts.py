@@ -20,6 +20,7 @@ from app.api.routes.tests.helpers import (
     _submitted_attempts_query,
 )
 from app.api.routes.tests.schemas import (
+    AnswerSubmit,
     AttemptStartResponse,
     BulkAnswerSubmit,
     MessageResponse,
@@ -43,30 +44,42 @@ SUBMISSION_GRACE_PERIOD = timedelta(seconds=30)
 
 
 def _get_user_attempt(
-    db: Session, user_id: int, test_id: int, attempt_id: int
+    db: Session,
+    user_id: int,
+    test_id: int,
+    attempt_id: int,
+    *,
+    for_update: bool = False,
 ) -> TestAttempt:
     """Fetch a user's attempt, raising 404 if it doesn't exist."""
-    attempt = (
-        db.query(TestAttempt)
-        .filter(
-            TestAttempt.id == attempt_id,
-            TestAttempt.user_id == user_id,
-            TestAttempt.test_id == test_id,
-        )
-        .first()
+    query = db.query(TestAttempt).filter(
+        TestAttempt.id == attempt_id,
+        TestAttempt.user_id == user_id,
+        TestAttempt.test_id == test_id,
     )
+    if for_update:
+        query = query.with_for_update(of=TestAttempt)
+    attempt = query.first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Attempt not found")
     return attempt
 
 
 def _require_active_attempt(
-    db: Session, user_id: int, test_id: int, attempt_id: int
+    db: Session,
+    user_id: int,
+    test_id: int,
+    attempt_id: int,
+    *,
+    for_update: bool = False,
+    submitted_detail: str = "Invalid attempt",
 ) -> TestAttempt:
     """Fetch attempt; raise 404 if missing, 400 if already submitted."""
-    attempt = _get_user_attempt(db, user_id, test_id, attempt_id)
+    attempt = _get_user_attempt(
+        db, user_id, test_id, attempt_id, for_update=for_update
+    )
     if attempt.status == TestStatus.submitted:
-        raise HTTPException(status_code=400, detail="Invalid attempt")
+        raise HTTPException(status_code=400, detail=submitted_detail)
     return attempt
 
 
@@ -90,6 +103,51 @@ def _is_attempt_expired(
     attempt: TestAttempt, test: Test, now: datetime | None = None
 ) -> bool:
     return (now or datetime.now(timezone.utc)) > _attempt_deadline(attempt, test)
+
+
+def _resolve_expired_submission(
+    db: Session,
+    attempt: TestAttempt,
+    test: Test,
+    is_first: bool,
+) -> tuple[list[AnswerSubmit], datetime]:
+    """Grade saved non-blank answers for a late first submit, else delete and 400."""
+    if not is_first:
+        db.delete(attempt)
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
+
+    saved_rows = (
+        db.query(UserAnswer)
+        .filter(UserAnswer.attempt_id == attempt.id)
+        .all()
+    )
+    has_non_blank = any(
+        row.selected_answer is not None and row.selected_answer.strip() != ""
+        for row in saved_rows
+    )
+    if not has_non_blank:
+        db.delete(attempt)
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
+
+    mapped_answers = [
+        AnswerSubmit(
+            question_id=row.question_id,
+            selected_answer=row.selected_answer,
+            time_spent_seconds=max(row.time_spent_seconds or 0, 0),
+        )
+        for row in saved_rows
+    ]
+    for row in saved_rows:
+        db.expunge(row)
+    return mapped_answers, _attempt_deadline(attempt, test)
 
 
 def _enforce_reattempt_limit(progress: dict) -> None:
@@ -137,12 +195,17 @@ def _upsert_answers(
                 detail="One or more questions do not belong to this test",
             )
 
-    stale_answers = db.query(UserAnswer).filter(UserAnswer.attempt_id == attempt.id)
-    if question_ids:
-        stale_answers = stale_answers.filter(UserAnswer.question_id.notin_(question_ids))
-    stale_answers.delete(synchronize_session=False)
-
-    existing = {a.question_id: a for a in attempt.answers}
+    existing_rows = (
+        db.query(UserAnswer)
+        .filter(UserAnswer.attempt_id == attempt.id)
+        .all()
+    )
+    existing: dict[int, UserAnswer] = {}
+    for row in existing_rows:
+        if row.question_id not in question_ids:
+            db.delete(row)
+        else:
+            existing[row.question_id] = row
     new_answers = []
     for ans in answers_by_question.values():
         if ans.question_id in existing:
@@ -372,7 +435,19 @@ def save_answers(
     db: Session = Depends(get_db),
     current_user=Depends(require_aspirant),
 ):
-    attempt = _require_active_attempt(db, current_user.id, test_id, attempt_id)
+    attempt = _require_active_attempt(
+        db, current_user.id, test_id, attempt_id, for_update=True
+    )
+
+    test = db.query(Test).filter(Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    if _is_attempt_expired(attempt, test):
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
 
     if _has_previous_submission(db, current_user.id, test_id, attempt_id):
         return {"message": "Practice answers are kept in browser until submit"}
@@ -395,43 +470,40 @@ def submit_test(
     db: Session = Depends(get_db),
     current_user=Depends(require_aspirant),
 ):
-    attempt = (
-        db.query(TestAttempt)
-        .filter(
-            TestAttempt.id == attempt_id,
-            TestAttempt.user_id == current_user.id,
-            TestAttempt.test_id == test_id,
-        )
-        .with_for_update()
-        .first()
+    attempt = _require_active_attempt(
+        db,
+        current_user.id,
+        test_id,
+        attempt_id,
+        for_update=True,
+        submitted_detail="Already submitted",
     )
-    if not attempt:
-        raise HTTPException(status_code=404, detail="Attempt not found")
-    if attempt.status == TestStatus.submitted:
-        raise HTTPException(status_code=400, detail="Already submitted")
 
     test = db.query(Test).filter(Test.id == test_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
 
     submitted_at = datetime.now(timezone.utc)
-    if _is_attempt_expired(attempt, test, now=submitted_at):
-        db.delete(attempt)
-        db.commit()
-        raise HTTPException(
-            status_code=400,
-            detail="Test attempt expired. Please start a new attempt.",
-        )
-
-    db.query(UserAnswer).filter(UserAnswer.attempt_id == attempt_id).delete()
-
-    score, total_marks, answer_details = _evaluate_submission(test, payload.answers)
     previous_submission_count = _submitted_attempts_query(
         db, current_user.id, test_id
     ).count()
+    is_first = previous_submission_count == 0
+    answers_to_grade = payload.answers
+
+    if _is_attempt_expired(attempt, test, now=submitted_at):
+        answers_to_grade, submitted_at = _resolve_expired_submission(
+            db, attempt, test, is_first
+        )
+
     _enforce_reattempt_limit(
         _attempt_progress(db, current_user.id, test_id, previous_submission_count)
     )
+
+    db.query(UserAnswer).filter(UserAnswer.attempt_id == attempt_id).delete(
+        synchronize_session=False
+    )
+
+    score, total_marks, answer_details = _evaluate_submission(test, answers_to_grade)
     is_first = previous_submission_count == 0
     if is_first:
         return _persist_first_submission(
