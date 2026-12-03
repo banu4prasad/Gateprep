@@ -2,10 +2,13 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from app.api.routes.tests.attempts import SUBMISSION_GRACE_PERIOD
+from app.api.routes.tests.attempts import SUBMISSION_GRACE_PERIOD, _upsert_answers
+from app.api.routes.tests.helpers import MAX_REATTEMPTS
+from app.api.routes.tests.schemas import AnswerSubmit
 from app.core.database import Base, get_db
 from app.main import app as fastapi_app
 from app.models.models import (
@@ -810,3 +813,158 @@ def test_characterization_resubmit_already_submitted_returns_400(
     assert attempt.status == TestStatus.submitted
     assert attempt.score == 1.0
     assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 4
+
+
+def test_upsert_answers_keeps_session_in_sync_when_answers_preloaded(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1, q2 = test_data["questions"][:2]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    attempt = db_session.get(TestAttempt, attempt_id)
+    assert attempt is not None
+
+    db_session.add(
+        UserAnswer(
+            attempt_id=attempt_id,
+            question_id=q1.id,
+            selected_answer="A",
+            time_spent_seconds=5,
+        )
+    )
+    db_session.commit()
+
+    # Pre-load attempt.answers into the session, then replace q1 with q2 and re-add q1.
+    assert len(attempt.answers) == 1
+    new_rows = _upsert_answers(
+        db_session,
+        attempt,
+        [AnswerSubmit(question_id=q2.id, selected_answer="B", time_spent_seconds=9)],
+    )
+    db_session.add_all(new_rows)
+    db_session.commit()
+
+    reloaded_rows = _upsert_answers(
+        db_session,
+        attempt,
+        [AnswerSubmit(question_id=q1.id, selected_answer="C", time_spent_seconds=15)],
+    )
+    db_session.add_all(reloaded_rows)
+    db_session.commit()
+
+    persisted = db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).all()
+    assert [
+        (row.question_id, row.selected_answer, row.time_spent_seconds)
+        for row in persisted
+    ] == [(q1.id, "C", 15)]
+
+
+def test_save_and_submit_lock_test_attempt_without_joins_on_postgres(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1 = test_data["questions"][0]
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+
+    compiled_queries: list[str] = []
+
+    @event.listens_for(db_session, "do_orm_execute")
+    def _capture_sql(orm_execute_state):
+        if orm_execute_state.is_select:
+            compiled = str(
+                orm_execute_state.statement.compile(dialect=postgresql.dialect())
+            )
+            compiled_queries.append(compiled)
+
+    try:
+        save_resp = client.post(
+            f"/tests/{test.id}/attempt/{attempt_id}/save",
+            json={
+                "answers": [
+                    {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 5}
+                ]
+            },
+            cookies=cookies,
+        )
+        assert save_resp.status_code == 200
+        save_locks = [sql for sql in compiled_queries if "FOR UPDATE" in sql]
+        assert len(save_locks) == 1
+        assert "FOR UPDATE OF test_attempts" in save_locks[0]
+        assert "JOIN" not in save_locks[0].upper()
+
+        compiled_queries.clear()
+        submit_resp = client.post(
+            f"/tests/{test.id}/attempt/{attempt_id}/submit",
+            json={
+                "answers": [
+                    {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 5}
+                ]
+            },
+            cookies=cookies,
+        )
+        assert submit_resp.status_code == 200
+        submit_locks = [sql for sql in compiled_queries if "FOR UPDATE" in sql]
+        assert len(submit_locks) == 1
+        assert "FOR UPDATE OF test_attempts" in submit_locks[0]
+        assert "JOIN" not in submit_locks[0].upper()
+    finally:
+        event.remove(db_session, "do_orm_execute", _capture_sql)
+
+
+def test_submit_enforces_reattempt_limit_before_deleting_user_answers(
+    client, db_session, test_data
+):
+    cookies = _auth_cookie(test_data["user"], db_session)
+    test = test_data["test"]
+    q1 = test_data["questions"][0]
+
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    assert (
+        client.post(
+            f"/tests/{test.id}/attempt/{attempt_id}/save",
+            json={
+                "answers": [
+                    {"question_id": q1.id, "selected_answer": "B", "time_spent_seconds": 5}
+                ]
+            },
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+
+    # Simulate exhausted practice counter before submit executes.
+    db_session.add(
+        PracticeAttemptCounter(
+            user_id=test_data["user"].id,
+            test_id=test.id,
+            count=MAX_REATTEMPTS + 1,
+        )
+    )
+    db_session.commit()
+
+    sql_statements: list[str] = []
+    engine = db_session.get_bind()
+
+    def _capture_cursor(conn, cursor, statement, parameters, context, executemany):
+        sql_statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture_cursor)
+    try:
+        response = client.post(
+            f"/tests/{test.id}/attempt/{attempt_id}/submit",
+            json={"answers": []},
+            cookies=cookies,
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture_cursor)
+
+    assert response.status_code == 400
+    assert (
+        response.json()["detail"]
+        == f"Maximum attempts ({MAX_REATTEMPTS + 1}) reached for this test."
+    )
+    assert not any("DELETE FROM user_answers" in stmt for stmt in sql_statements)
+    assert db_session.query(UserAnswer).filter_by(attempt_id=attempt_id).count() == 1
