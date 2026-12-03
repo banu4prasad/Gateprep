@@ -20,6 +20,7 @@ from app.api.routes.tests.helpers import (
     _submitted_attempts_query,
 )
 from app.api.routes.tests.schemas import (
+    AnswerSubmit,
     AttemptStartResponse,
     BulkAnswerSubmit,
     MessageResponse,
@@ -102,6 +103,51 @@ def _is_attempt_expired(
     attempt: TestAttempt, test: Test, now: datetime | None = None
 ) -> bool:
     return (now or datetime.now(timezone.utc)) > _attempt_deadline(attempt, test)
+
+
+def _resolve_expired_submission(
+    db: Session,
+    attempt: TestAttempt,
+    test: Test,
+    is_first: bool,
+) -> tuple[list[AnswerSubmit], datetime]:
+    """Grade saved non-blank answers for a late first submit, else delete and 400."""
+    if not is_first:
+        db.delete(attempt)
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
+
+    saved_rows = (
+        db.query(UserAnswer)
+        .filter(UserAnswer.attempt_id == attempt.id)
+        .all()
+    )
+    has_non_blank = any(
+        row.selected_answer is not None and row.selected_answer.strip() != ""
+        for row in saved_rows
+    )
+    if not has_non_blank:
+        db.delete(attempt)
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
+
+    mapped_answers = [
+        AnswerSubmit(
+            question_id=row.question_id,
+            selected_answer=row.selected_answer,
+            time_spent_seconds=max(row.time_spent_seconds or 0, 0),
+        )
+        for row in saved_rows
+    ]
+    for row in saved_rows:
+        db.expunge(row)
+    return mapped_answers, _attempt_deadline(attempt, test)
 
 
 def _enforce_reattempt_limit(progress: dict) -> None:
@@ -366,9 +412,7 @@ def update_violations(
     db: Session = Depends(get_db),
     current_user=Depends(require_aspirant),
 ):
-    attempt = _require_active_attempt(
-        db, current_user.id, test_id, attempt_id, for_update=True
-    )
+    attempt = _require_active_attempt(db, current_user.id, test_id, attempt_id)
 
     if payload.tab_violations is not None:
         attempt.tab_violations = max(attempt.tab_violations, payload.tab_violations)
@@ -394,6 +438,16 @@ def save_answers(
     attempt = _require_active_attempt(
         db, current_user.id, test_id, attempt_id, for_update=True
     )
+
+    test = db.query(Test).filter(Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    if _is_attempt_expired(attempt, test):
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
 
     if _has_previous_submission(db, current_user.id, test_id, attempt_id):
         return {"message": "Practice answers are kept in browser until submit"}
@@ -430,17 +484,17 @@ def submit_test(
         raise HTTPException(status_code=404, detail="Test not found")
 
     submitted_at = datetime.now(timezone.utc)
-    if _is_attempt_expired(attempt, test, now=submitted_at):
-        db.delete(attempt)
-        db.commit()
-        raise HTTPException(
-            status_code=400,
-            detail="Test attempt expired. Please start a new attempt.",
-        )
-
     previous_submission_count = _submitted_attempts_query(
         db, current_user.id, test_id
     ).count()
+    is_first = previous_submission_count == 0
+    answers_to_grade = payload.answers
+
+    if _is_attempt_expired(attempt, test, now=submitted_at):
+        answers_to_grade, submitted_at = _resolve_expired_submission(
+            db, attempt, test, is_first
+        )
+
     _enforce_reattempt_limit(
         _attempt_progress(db, current_user.id, test_id, previous_submission_count)
     )
@@ -449,7 +503,7 @@ def submit_test(
         synchronize_session=False
     )
 
-    score, total_marks, answer_details = _evaluate_submission(test, payload.answers)
+    score, total_marks, answer_details = _evaluate_submission(test, answers_to_grade)
     is_first = previous_submission_count == 0
     if is_first:
         return _persist_first_submission(
