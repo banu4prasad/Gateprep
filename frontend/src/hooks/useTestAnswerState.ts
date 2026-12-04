@@ -60,6 +60,7 @@ export default function useTestAnswerState({
   }, [answersRef, current, questions, setNatInput])
 
   const questionStartRef = useRef(Date.now())
+  const activeQuestionIdRef = useRef<number | null>(null)
 
   const recordElapsedTiming = useCallback((questionId: number, elapsed: number) => {
     const updated = {
@@ -71,25 +72,31 @@ export default function useTestAnswerState({
   }, [timingsRef])
 
   const flushCurrentTiming = useCallback(() => {
-    const q = questions[current]
-    if (!q) return
+    const questionId = activeQuestionIdRef.current
+    if (questionId === null) return
     const elapsed = Math.floor((Date.now() - questionStartRef.current) / 1000)
     if (elapsed > 0) {
       questionStartRef.current += elapsed * 1000
-      recordElapsedTiming(q.id, elapsed)
+      recordElapsedTiming(questionId, elapsed)
     }
-  }, [current, questions, recordElapsedTiming])
+  }, [recordElapsedTiming])
 
   // Per-question elapsed timing effect
   useEffect(() => {
     const q = questions[current]
-    if (!q) return
+    if (!q) {
+      activeQuestionIdRef.current = null
+      return
+    }
+    activeQuestionIdRef.current = q.id
     questionStartRef.current = Date.now()
     return () => {
       const elapsed = Math.floor((Date.now() - questionStartRef.current) / 1000)
       if (elapsed > 0) {
+        questionStartRef.current += elapsed * 1000
         recordElapsedTiming(q.id, elapsed)
       }
+      activeQuestionIdRef.current = null
     }
   }, [current, questions, recordElapsedTiming])
 
