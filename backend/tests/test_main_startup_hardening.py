@@ -6,6 +6,8 @@ and never reload app.main.
 import asyncio
 import logging
 
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
 from fastapi_cache import FastAPICache
@@ -158,10 +160,6 @@ def test_health_is_static_and_performs_zero_db_queries():
         engine.dispose()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will configure socket_connect_timeout=5 and socket_timeout=3 on aioredis.from_url",
-)
 def test_lifespan_passes_redis_timeouts_to_from_url(monkeypatch):
     fake_client = _FakeRedisClient()
     captured_kwargs: dict = {}
@@ -187,23 +185,26 @@ def test_lifespan_passes_redis_timeouts_to_from_url(monkeypatch):
     assert captured_kwargs.get("socket_timeout") == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will add _redact_redis_url to strip credentials, path, and query",
-)
 def test_redact_redis_url_strips_credentials_and_handles_invalid_inputs():
-    redact = getattr(main_module, "_redact_redis_url", None)
-    assert redact is not None
-    assert redact("rediss://default:SECRET@host.upstash.io:6379/0") == "rediss://host.upstash.io:6379"
+    redact = main_module._redact_redis_url
+    assert (
+        redact("rediss://default:SECRET@host.upstash.io:6379/0")
+        == "rediss://host.upstash.io:6379"
+    )
+    assert (
+        redact("redis://default:SECRET@host.upstash.io:6379/0?ssl=true#frag")
+        == "redis://host.upstash.io:6379"
+    )
     assert redact("redis://localhost") == "redis://localhost"
+    assert redact("redis://[::1]:6379/0") == "redis://[::1]:6379"
+    assert redact("rediss://:SECRET@[::1]:6380/2") == "rediss://[::1]:6380"
     assert redact("") == ""
+    assert redact("   ") == ""
     assert redact("garbage") == "<redacted>"
+    assert redact("redis://user:SECRET@host:notaport/0") == "<redacted>"
+    assert redact("http://[invalid") == "<redacted>"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will redact credentials from RuntimeError and fallback warning logs",
-)
 def test_lifespan_errors_and_warnings_redact_redis_credentials(monkeypatch, caplog):
     fake_client = _FakeRedisClient(ping_error=ConnectionError("connect failed"))
     monkeypatch.setattr(
@@ -251,6 +252,34 @@ def test_lifespan_errors_and_warnings_redact_redis_credentials(monkeypatch, capl
 
     assert "LOCAL_SECRET" not in caplog.text
     assert "redis://localhost:6379" in caplog.text
+
+
+def test_lifespan_chained_redis_connection_error_never_contains_credentials(monkeypatch):
+    monkeypatch.setattr(
+        main_module.settings,
+        "REDIS_URL",
+        "rediss://default:CHAINED_SECRET_PASS@upstash-host.example.com:6379/0",
+    )
+    FastAPICache.reset()
+
+    async def run() -> None:
+        with patch(
+            "asyncio.open_connection",
+            side_effect=OSError(61, "Connection refused"),
+        ):
+            with pytest.raises(RuntimeError) as exc_info:
+                async with main_module.lifespan(main_module.app):
+                    pass
+        assert "CHAINED_SECRET_PASS" not in str(exc_info.value)
+        assert "rediss://upstash-host.example.com:6379" in str(exc_info.value)
+        cause_text = str(exc_info.value.__cause__)
+        assert "CHAINED_SECRET_PASS" not in cause_text
+        assert "upstash-host.example.com:6379" in cause_text
+
+    try:
+        asyncio.run(run())
+    finally:
+        FastAPICache.reset()
 
 
 @pytest.mark.xfail(

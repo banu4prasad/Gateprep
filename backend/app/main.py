@@ -1,6 +1,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,12 +22,40 @@ from slowapi import _rate_limit_exceeded_handler
 
 logger = logging.getLogger(__name__)
 
+REDIS_CONNECT_TIMEOUT_SECONDS = 5
+REDIS_SOCKET_TIMEOUT_SECONDS = 3
+
+
+def _redact_redis_url(url: str) -> str:
+    """Return scheme://host[:port] with credentials, path, and query stripped."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw)
+        scheme = parsed.scheme.lower()
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return "<redacted>"
+    if not scheme or not hostname:
+        return "<redacted>"
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        return f"{scheme}://{host}:{port}"
+    return f"{scheme}://{host}"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     redis = None
+    safe_redis_url = _redact_redis_url(settings.REDIS_URL)
     try:
-        redis = aioredis.from_url(settings.REDIS_URL)
+        redis = aioredis.from_url(
+            settings.REDIS_URL,
+            socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+            socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+        )
         await redis.ping()
         FastAPICache.init(RedisBackend(redis), prefix="gateprep-cache")
     except Exception as exc:
@@ -36,13 +65,13 @@ async def lifespan(app: FastAPI):
 
         if not _is_local_origin(settings.REDIS_URL):
             raise RuntimeError(
-                f"Redis cache unavailable at REDIS_URL={settings.REDIS_URL}"
+                f"Redis cache unavailable at REDIS_URL={safe_redis_url}"
             ) from exc
 
         logger.warning(
             "Redis cache unavailable at %s; using in-memory cache. "
             "Set REDIS_URL to a reachable Redis instance for shared production caching.",
-            settings.REDIS_URL,
+            safe_redis_url,
         )
         FastAPICache.init(InMemoryBackend(), prefix="gateprep-cache")
         redis = None
