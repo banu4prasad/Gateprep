@@ -1,6 +1,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -86,7 +87,25 @@ async def lifespan(app: FastAPI):
             await redis.close()
 
 
-app = FastAPI(title="GATE Prep Platform", version="2.0.0", lifespan=lifespan)
+class _DocsUrls(TypedDict, total=False):
+    docs_url: str | None
+    redoc_url: str | None
+    openapi_url: str | None
+
+
+def _docs_urls(frontend_url: str) -> _DocsUrls:
+    """Disable public API docs routes when FRONTEND_URL is not a local origin."""
+    if _is_local_origin(frontend_url):
+        return {}
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
+app = FastAPI(
+    title="GATE Prep Platform",
+    version="2.0.0",
+    lifespan=lifespan,
+    **_docs_urls(settings.FRONTEND_URL),
+)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]

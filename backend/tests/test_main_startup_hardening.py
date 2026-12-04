@@ -389,16 +389,58 @@ def test_ready_excluded_from_openapi_schema_paths():
     assert before_paths == after_paths == {"/health"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C4 will add _docs_urls helper to disable docs on non-local FRONTEND_URL",
-)
 def test_docs_urls_disables_endpoints_for_non_local_frontend_and_keeps_local_defaults():
-    docs_urls = getattr(main_module, "_docs_urls", None)
-    assert docs_urls is not None
-    assert docs_urls("http://localhost:5173") == {}
-    assert docs_urls("https://gateprep.vercel.app") == {
-        "docs_url": None,
-        "redoc_url": None,
-        "openapi_url": None,
-    }
+    for local_url in (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://[::1]:5173",
+    ):
+        assert main_module._docs_urls(local_url) == {}
+
+    for prod_url in (
+        "https://gateprep.vercel.app",
+        "http://localhost.attacker.com",
+        "",
+        "garbage",
+    ):
+        assert main_module._docs_urls(prod_url) == {
+            "docs_url": None,
+            "redoc_url": None,
+            "openapi_url": None,
+        }
+
+
+def test_minimal_fastapi_app_respects_docs_urls_and_preserves_openapi_method():
+    enabled = FastAPI(
+        title="Enabled",
+        version="1.0.0",
+        **main_module._docs_urls("http://localhost:5173"),
+    )
+
+    @enabled.get("/ping")
+    def ping_enabled():
+        return {"ok": True}
+
+    with TestClient(enabled) as enabled_client:
+        assert enabled_client.get("/docs").status_code == 200
+        assert enabled_client.get("/redoc").status_code == 200
+        assert enabled_client.get("/openapi.json").status_code == 200
+
+    disabled = FastAPI(
+        title="Disabled",
+        version="1.0.0",
+        **main_module._docs_urls("https://gateprep.vercel.app"),
+    )
+
+    @disabled.get("/ping")
+    def ping_disabled():
+        return {"ok": True}
+
+    with TestClient(disabled) as disabled_client:
+        assert disabled_client.get("/docs").status_code == 404
+        assert disabled_client.get("/redoc").status_code == 404
+        assert disabled_client.get("/openapi.json").status_code == 404
+
+    schema = disabled.openapi()
+    assert schema["info"]["title"] == "Disabled"
+    assert "/ping" in schema["paths"]
