@@ -57,30 +57,8 @@ export interface PasswordResetResponse {
   expires_at: string
 }
 
-// TODO(response_model): response shape for GET /admin/tests.
-export interface AdminTestListItem {
-  id: number
-  title: string
-  description: string | null
-  duration_minutes: number
-  total_marks: number
-  question_count: number
-  series_id: number | null
-  created_at: string
-  category: string | null
-  series_name: string | null
-  test_type: string | null
-  subject: string | null
-  is_published: boolean
-}
-
-// TODO(response_model): response shape for POST /admin/tests.
-export interface AdminTestCreateResponse {
-  id: number
-  title: string
-  question_count: number
-  total_marks: number
-}
+export type AdminTestListItem = components['schemas']['AdminTestOut']
+export type AdminTestCreateResponse = components['schemas']['AdminTestCreateOut']
 
 // TODO(response_model): response shape for POST /admin/tests/{id}/questions/upload-file.
 export interface QuestionsUploadResponse {

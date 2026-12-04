@@ -690,6 +690,63 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdminMessageOut */
+        AdminMessageOut: {
+            /** Message */
+            message: string;
+        };
+        /** AdminTestCreateOut */
+        AdminTestCreateOut: {
+            /** Id */
+            id: number;
+            /** Question Count */
+            question_count: number;
+            /** Title */
+            title: string;
+            /** Total Marks */
+            total_marks: number;
+        };
+        /** AdminTestOut */
+        AdminTestOut: {
+            /** Category */
+            category?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description?: string | null;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Id */
+            id: number;
+            /** Is Published */
+            is_published: boolean;
+            /** Question Count */
+            question_count: number;
+            /** Series Id */
+            series_id?: number | null;
+            /** Series Name */
+            series_name?: string | null;
+            /** Series Order */
+            series_order: number;
+            /** Subject */
+            subject?: string | null;
+            /** Test Type */
+            test_type?: string | null;
+            /** Title */
+            title: string;
+            /** Total Marks */
+            total_marks: number;
+        };
+        /** AdminTestUpdateOut */
+        AdminTestUpdateOut: {
+            /** Is Published */
+            is_published: boolean;
+            /** Message */
+            message: string;
+        };
         /** AnswerSubmit */
         AnswerSubmit: {
             /** Question Id */
@@ -1503,7 +1560,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminTestOut"][];
                 };
             };
         };
@@ -1527,7 +1584,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminTestCreateOut"];
                 };
             };
             /** @description Validation Error */
@@ -1558,7 +1615,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminTestOut"];
                 };
             };
             /** @description Validation Error */
@@ -1589,7 +1646,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminMessageOut"];
                 };
             };
             /** @description Validation Error */
@@ -1624,7 +1681,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminTestUpdateOut"];
                 };
             };
             /** @description Validation Error */
