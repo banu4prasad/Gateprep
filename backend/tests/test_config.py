@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import pytest
 from sqlalchemy.exc import ArgumentError
@@ -6,6 +7,7 @@ from sqlalchemy.exc import ArgumentError
 import app.main as main_module
 from app.core.config import (
     PASSWORD_URL_ENCODING_MESSAGE,
+    Settings,
     _is_local_origin,
     normalize_database_url,
 )
@@ -75,3 +77,38 @@ def test_remote_redis_host_containing_localhost_does_not_use_memory_fallback(
                 pass
 
     asyncio.run(start_app())
+
+
+@pytest.mark.parametrize(
+    "proxy_secret",
+    ["", "p" * 32],
+)
+def test_empty_or_long_proxy_shared_secret_logs_no_warning(caplog, proxy_secret):
+    with caplog.at_level(logging.WARNING, logger="app.core.config"):
+        cfg = Settings(
+            _env_file=None,
+            DATABASE_URL="sqlite:///./test.sqlite3",
+            SECRET_KEY="s" * 32,
+            CORS_ORIGINS="http://127.0.0.1:5173",
+            PROXY_SHARED_SECRET=proxy_secret,
+        )
+    assert cfg.PROXY_SHARED_SECRET == proxy_secret
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_short_proxy_shared_secret_logs_startup_warning(caplog):
+    short_secret = "short-proxy-secret"
+    with caplog.at_level(logging.WARNING, logger="app.core.config"):
+        cfg = Settings(
+            _env_file=None,
+            DATABASE_URL="sqlite:///./test.sqlite3",
+            SECRET_KEY="s" * 32,
+            CORS_ORIGINS="http://127.0.0.1:5173",
+            PROXY_SHARED_SECRET=short_secret,
+        )
+    assert cfg.PROXY_SHARED_SECRET == short_secret
+    warnings = [r.message for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    assert "32" in warnings[0]
+    assert "rotated" in warnings[0]
+    assert short_secret not in warnings[0]

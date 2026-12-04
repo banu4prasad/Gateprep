@@ -423,4 +423,125 @@ describe('handler', () => {
       else process.env.PROXY_SHARED_SECRET = savedSecret
     }
   })
+
+  it('accepts a valid IPv6 x-real-ip and trims whitespace', async () => {
+    const savedSecret = process.env.PROXY_SHARED_SECRET
+    process.env.PROXY_SHARED_SECRET = 'shared-proxy-secret'
+    try {
+      const payload = Buffer.from(JSON.stringify({ ok: true }))
+      const fetchMock = vi.fn().mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        arrayBuffer: vi.fn().mockResolvedValueOnce(
+          payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+        ),
+      })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const req = createMockReq('auth/login', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': ' 2001:db8:abcd:1234::1 ',
+        },
+        body: '{}',
+      })
+      const res = createMockRes()
+
+      await handler(req, res)
+
+      const forwardedHeaders = fetchMock.mock.calls[0][1].headers
+      expect(forwardedHeaders.get('x-proxy-secret')).toBe('shared-proxy-secret')
+      expect(forwardedHeaders.get('x-client-ip')).toBe('2001:db8:abcd:1234::1')
+    } finally {
+      if (savedSecret === undefined) delete process.env.PROXY_SHARED_SECRET
+      else process.env.PROXY_SHARED_SECRET = savedSecret
+    }
+  })
+
+  it.each([
+    'not-an-ip',
+    '203.0.113.10, 76.76.21.21',
+    '   ',
+  ])('omits X-Proxy-Secret and X-Client-IP when x-real-ip is invalid (%s)', async (badIp) => {
+    const savedSecret = process.env.PROXY_SHARED_SECRET
+    process.env.PROXY_SHARED_SECRET = 'shared-proxy-secret'
+    try {
+      const payload = Buffer.from(JSON.stringify({ ok: true }))
+      const fetchMock = vi.fn().mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        arrayBuffer: vi.fn().mockResolvedValueOnce(
+          payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+        ),
+      })
+      vi.stubGlobal('fetch', fetchMock)
+
+      const req = createMockReq('auth/login', {
+        method: 'GET',
+        headers: {
+          'x-real-ip': badIp,
+          'x-client-ip': '198.51.100.1',
+          'x-proxy-secret': 'spoofed-secret',
+        },
+      })
+      const res = createMockRes()
+
+      await handler(req, res)
+
+      const forwardedHeaders = fetchMock.mock.calls[0][1].headers
+      expect(forwardedHeaders.get('x-proxy-secret')).toBeNull()
+      expect(forwardedHeaders.get('x-client-ip')).toBeNull()
+    } finally {
+      if (savedSecret === undefined) delete process.env.PROXY_SHARED_SECRET
+      else process.env.PROXY_SHARED_SECRET = savedSecret
+    }
+  })
+
+  it('uses the trimmed first element when x-real-ip is an array and rejects invalid first elements', async () => {
+    const savedSecret = process.env.PROXY_SHARED_SECRET
+    process.env.PROXY_SHARED_SECRET = 'shared-proxy-secret'
+    try {
+      const payload = Buffer.from(JSON.stringify({ ok: true }))
+      const makeOkResponse = () => ({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        arrayBuffer: vi.fn().mockResolvedValueOnce(
+          payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength),
+        ),
+      })
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(makeOkResponse())
+        .mockResolvedValueOnce(makeOkResponse())
+      vi.stubGlobal('fetch', fetchMock)
+
+      const validArrayReq = createMockReq('auth/login', {
+        method: 'GET',
+        headers: {
+          'x-real-ip': [' 203.0.113.88 ', '198.51.100.1'],
+        },
+      })
+      await handler(validArrayReq, createMockRes())
+      const validHeaders = fetchMock.mock.calls[0][1].headers
+      expect(validHeaders.get('x-proxy-secret')).toBe('shared-proxy-secret')
+      expect(validHeaders.get('x-client-ip')).toBe('203.0.113.88')
+
+      const invalidFirstReq = createMockReq('auth/login', {
+        method: 'GET',
+        headers: {
+          'x-real-ip': ['not-an-ip', '203.0.113.88'],
+          'x-client-ip': '198.51.100.1',
+          'x-proxy-secret': 'spoofed-secret',
+        },
+      })
+      await handler(invalidFirstReq, createMockRes())
+      const invalidHeaders = fetchMock.mock.calls[1][1].headers
+      expect(invalidHeaders.get('x-proxy-secret')).toBeNull()
+      expect(invalidHeaders.get('x-client-ip')).toBeNull()
+    } finally {
+      if (savedSecret === undefined) delete process.env.PROXY_SHARED_SECRET
+      else process.env.PROXY_SHARED_SECRET = savedSecret
+    }
+  })
 })

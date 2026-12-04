@@ -1,3 +1,5 @@
+import { isIP } from 'node:net'
+
 const UPSTREAM_TIMEOUT_MS = 25_000
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -128,7 +130,8 @@ export default async function handler(req, res) {
     if (value === undefined) continue
     if (lowerKey === 'x-real-ip') {
       const firstValue = Array.isArray(value) ? value[0] : value
-      realIp = String(firstValue).trim()
+      const candidate = String(firstValue ?? '').trim()
+      realIp = isIP(candidate) !== 0 ? candidate : ''
     }
     if (!HOP_BY_HOP_HEADERS.has(lowerKey) && !STRIPPED_REQUEST_HEADERS.has(lowerKey)) {
       headers.set(key, Array.isArray(value) ? value.join(', ') : value)

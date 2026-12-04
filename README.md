@@ -87,6 +87,7 @@ AUTH_COOKIE_SAMESITE=lax
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
+PROXY_SHARED_SECRET=
 ```
 
 For Supabase passwords, URL-encode special characters before adding them to
@@ -141,6 +142,7 @@ AUTH_COOKIE_SAMESITE=none
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
+PROXY_SHARED_SECRET=your-32-char-proxy-shared-secret
 ```
 
 `UPLOAD_DIR=/data/uploads` is supported by the Docker image. The image creates
@@ -153,7 +155,11 @@ CLOUDINARY_API_SECRET=your_api_secret
 
 ```
 VITE_API_URL=https://hfusername-gateprep.hf.space
+API_PROXY_TARGET=https://hfusername-gateprep.hf.space
+PROXY_SHARED_SECRET=your-32-char-proxy-shared-secret
 ```
+
+Set `PROXY_SHARED_SECRET` to the **same value** on both Hugging Face Spaces and Vercel so `frontend/api/proxy.js` can forward the verified client IP (`X-Client-IP`) without all proxied users sharing Vercel's egress IP bucket. At least 32 characters is recommended (shorter non-empty secrets trigger a backend startup warning). When rotating the secret, update one side and then the other promptly: while the two sides differ there is a brief fallback to the shared egress bucket, and mismatches appear in the HF logs as an `"Ignoring X-Client-IP"` warning (throttled to once per 60 seconds).
 
 For production CORS, set this in the Hugging Face backend environment:
 
