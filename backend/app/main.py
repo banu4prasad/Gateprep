@@ -20,6 +20,7 @@ from app.core.config import _is_local_origin, settings
 from app.core.csrf import CSRFHeaderMiddleware
 from app.core.database import get_db
 from app.core.limiter import limiter
+from app.core.sentry import init_sentry
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -99,6 +100,9 @@ def _docs_urls(frontend_url: str) -> _DocsUrls:
         return {}
     return {"docs_url": None, "redoc_url": None, "openapi_url": None}
 
+
+# Before the app is created so Sentry can instrument FastAPI/Starlette. No-op without SENTRY_DSN.
+init_sentry()
 
 app = FastAPI(
     title="GATE Prep Platform",

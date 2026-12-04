@@ -5,6 +5,33 @@ import { visualizer } from 'rollup-plugin-visualizer'
 import browserslist from 'browserslist'
 import { browserslistToTargets } from 'lightningcss'
 import tailwindcss from '@tailwindcss/vite'
+import { sentryVitePlugin } from '@sentry/vite-plugin'
+
+// Release + source map upload runs only when SENTRY_AUTH_TOKEN is set (the
+// Vercel Production build). Without it local builds, CI and previews make no
+// network calls and emit no .map files.
+const sentryPlugin = process.env.SENTRY_AUTH_TOKEN
+  ? sentryVitePlugin({
+      authToken: process.env.SENTRY_AUTH_TOKEN,
+      org: process.env.SENTRY_ORG,
+      project: process.env.SENTRY_PROJECT_FRONTEND || 'gateprep-frontend',
+      release: {
+        // Same commit SHA the "Sentry Release" workflow uses (github.sha).
+        // Unset outside Vercel: the plugin then falls back to the git HEAD SHA.
+        name: process.env.VERCEL_GIT_COMMIT_SHA,
+        // 'html' writes the release into index.html instead of the JS chunks,
+        // so vendor/index keep stable content hashes across releases and
+        // returning visitors keep their cached bundles.
+        inject: 'html',
+      },
+      // The plugin turns on hidden source maps itself, uploads them, then
+      // removes them from dist/, so they are never served publicly.
+      // A Sentry outage or bad token must not block a production deploy.
+      errorHandler: (err) => {
+        console.warn(`[sentry] release/source map step failed; continuing build: ${err.message}`)
+      },
+    })
+  : null
 
 export default defineConfig({
   resolve: {
@@ -20,6 +47,7 @@ export default defineConfig({
       gzipSize: true,
       brotliSize: true,
     }),
+    sentryPlugin,
   ],
   css: {
     transformer: 'lightningcss',
@@ -51,6 +79,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            // Sentry is a lazy chunk (see src/lib/sentry.ts). Its path contains
+            // "react", so opt it out here or it would be pulled into 'vendor'.
+            if (id.includes('/node_modules/@sentry/')) {
+              return undefined;
+            }
             if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) {
               return 'vendor';
             }

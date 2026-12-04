@@ -3,7 +3,12 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import App from './App'
+import AppErrorBoundary from './components/shared/AppErrorBoundary'
+import { initSentry } from './lib/sentry'
 import './index.css'
+
+// Loads Sentry after the page has finished loading; see lib/sentry.ts.
+initSentry()
 
 const Analytics = React.lazy(() => import('@vercel/analytics/react').then(m => ({ default: m.Analytics })))
 const SpeedInsights = React.lazy(() => import('@vercel/speed-insights/react').then(m => ({ default: m.SpeedInsights })))
@@ -14,7 +19,9 @@ if (!rootElement) throw new Error('Root element not found')
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
     <BrowserRouter>
-      <App />
+      <AppErrorBoundary>
+        <App />
+      </AppErrorBoundary>
       <Suspense fallback={null}>
         <Analytics />
         <SpeedInsights />

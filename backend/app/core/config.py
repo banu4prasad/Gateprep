@@ -150,6 +150,13 @@ class Settings(BaseSettings):
     CLOUDINARY_API_KEY: str = ""
     CLOUDINARY_API_SECRET: str = ""
     PROXY_SHARED_SECRET: str = ""
+    # Error monitoring. Empty SENTRY_DSN disables Sentry entirely (local dev, tests).
+    SENTRY_DSN: str = ""
+    SENTRY_ENVIRONMENT: str = "production"
+    # Optional release/commit identifier shown on Sentry events. Hugging Face
+    # Spaces does not expose the git SHA at runtime, so set it from the deploy step.
+    SENTRY_RELEASE: str = ""
+    SENTRY_TRACES_SAMPLE_RATE: float = 0.1
 
     @model_validator(mode="after")
     def _validate_secret_key(self) -> "Settings":
