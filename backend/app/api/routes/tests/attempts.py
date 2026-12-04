@@ -106,24 +106,14 @@ def _is_attempt_expired(
     return (now or datetime.now(timezone.utc)) > _attempt_deadline(attempt, test)
 
 
-def _resolve_expired_submission(
+def _load_gradeable_saved_answers(
     db: Session,
-    attempt: TestAttempt,
-    test: Test,
-    is_first: bool,
-) -> tuple[list[AnswerSubmit], datetime]:
-    """Grade saved non-blank answers for a late first submit, else delete and 400."""
-    if not is_first:
-        db.delete(attempt)
-        db.commit()
-        raise HTTPException(
-            status_code=400,
-            detail="Test attempt expired. Please start a new attempt.",
-        )
-
+    attempt_id: int,
+) -> list[AnswerSubmit] | None:
+    """Return mapped AnswerSubmit items when saved rows include a non-blank answer."""
     saved_rows = (
         db.query(UserAnswer)
-        .filter(UserAnswer.attempt_id == attempt.id)
+        .filter(UserAnswer.attempt_id == attempt_id)
         .all()
     )
     has_non_blank = any(
@@ -131,12 +121,7 @@ def _resolve_expired_submission(
         for row in saved_rows
     )
     if not has_non_blank:
-        db.delete(attempt)
-        db.commit()
-        raise HTTPException(
-            status_code=400,
-            detail="Test attempt expired. Please start a new attempt.",
-        )
+        return None
 
     mapped_answers = [
         AnswerSubmit(
@@ -148,6 +133,27 @@ def _resolve_expired_submission(
     ]
     for row in saved_rows:
         db.expunge(row)
+    return mapped_answers
+
+
+def _resolve_expired_submission(
+    db: Session,
+    attempt: TestAttempt,
+    test: Test,
+    is_first: bool,
+) -> tuple[list[AnswerSubmit], datetime]:
+    """Grade saved non-blank answers for a late first submit, else delete and 400."""
+    mapped_answers = (
+        _load_gradeable_saved_answers(db, attempt.id) if is_first else None
+    )
+    if mapped_answers is None:
+        db.delete(attempt)
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
+
     return mapped_answers, _attempt_deadline(attempt, test)
 
 
@@ -232,6 +238,8 @@ def _persist_first_submission(
     score: float,
     total_marks: float,
     submitted_at: datetime,
+    *,
+    commit: bool = True,
 ) -> dict:
     """Write scored UserAnswer rows and finalise the attempt for the leaderboard."""
     db.add_all(
@@ -249,8 +257,11 @@ def _persist_first_submission(
     attempt.submitted_at = submitted_at
     attempt.score = score
     attempt.total_marks = total_marks
-    db.commit()
-    db.refresh(attempt)
+    if commit:
+        db.commit()
+        db.refresh(attempt)
+    else:
+        db.flush()
     return {**_attempt_out(attempt), "persisted": True}
 
 
