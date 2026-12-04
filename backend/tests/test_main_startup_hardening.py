@@ -5,7 +5,7 @@ and never reload app.main.
 """
 import asyncio
 import logging
-
+import re
 from unittest.mock import patch
 
 import pytest
@@ -215,11 +215,10 @@ def test_lifespan_errors_and_warnings_redact_redis_credentials(monkeypatch, capl
         lambda *args, **kwargs: fake_client,
     )
 
-    monkeypatch.setattr(
-        main_module.settings,
-        "REDIS_URL",
-        "rediss://default:REMOTE_SECRET@host.upstash.io:6379/0",
-    )
+    remote_url = "rediss://default:REMOTE_SECRET@host.upstash.io:6379/0"
+    expected_remote = "rediss://host.upstash.io:6379"
+    assert main_module._redact_redis_url(remote_url) == expected_remote
+    monkeypatch.setattr(main_module.settings, "REDIS_URL", remote_url)
     FastAPICache.reset()
 
     async def run_remote() -> None:
@@ -228,18 +227,20 @@ def test_lifespan_errors_and_warnings_redact_redis_credentials(monkeypatch, capl
                 pass
         message = str(exc_info.value)
         assert "REMOTE_SECRET" not in message
-        assert "rediss://host.upstash.io:6379" in message
+        prefix, sep, url_token = message.partition("REDIS_URL=")
+        assert sep == "REDIS_URL="
+        assert prefix == "Redis cache unavailable at "
+        assert url_token == expected_remote
 
     try:
         asyncio.run(run_remote())
     finally:
         FastAPICache.reset()
 
-    monkeypatch.setattr(
-        main_module.settings,
-        "REDIS_URL",
-        "redis://default:LOCAL_SECRET@localhost:6379/0",
-    )
+    local_url = "redis://default:LOCAL_SECRET@localhost:6379/0"
+    expected_local = "redis://localhost:6379"
+    assert main_module._redact_redis_url(local_url) == expected_local
+    monkeypatch.setattr(main_module.settings, "REDIS_URL", local_url)
     caplog.clear()
 
     async def run_local() -> None:
@@ -253,15 +254,21 @@ def test_lifespan_errors_and_warnings_redact_redis_credentials(monkeypatch, capl
         FastAPICache.reset()
 
     assert "LOCAL_SECRET" not in caplog.text
-    assert "redis://localhost:6379" in caplog.text
+    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    logged_url = (
+        warnings[0]
+        .removeprefix("Redis cache unavailable at ")
+        .partition("; using in-memory cache.")[0]
+    )
+    assert logged_url == expected_local
 
 
 def test_lifespan_chained_redis_connection_error_never_contains_credentials(monkeypatch):
-    monkeypatch.setattr(
-        main_module.settings,
-        "REDIS_URL",
-        "rediss://default:CHAINED_SECRET_PASS@upstash-host.example.com:6379/0",
-    )
+    chained_url = "rediss://default:CHAINED_SECRET_PASS@upstash-host.example.com:6379/0"
+    expected_chained = "rediss://upstash-host.example.com:6379"
+    assert main_module._redact_redis_url(chained_url) == expected_chained
+    monkeypatch.setattr(main_module.settings, "REDIS_URL", chained_url)
     FastAPICache.reset()
 
     async def run() -> None:
@@ -272,11 +279,20 @@ def test_lifespan_chained_redis_connection_error_never_contains_credentials(monk
             with pytest.raises(RuntimeError) as exc_info:
                 async with main_module.lifespan(main_module.app):
                     pass
-        assert "CHAINED_SECRET_PASS" not in str(exc_info.value)
-        assert "rediss://upstash-host.example.com:6379" in str(exc_info.value)
+        message = str(exc_info.value)
+        assert "CHAINED_SECRET_PASS" not in message
+        _, sep, url_token = message.partition("REDIS_URL=")
+        assert sep == "REDIS_URL="
+        assert url_token == expected_chained
+
         cause_text = str(exc_info.value.__cause__)
         assert "CHAINED_SECRET_PASS" not in cause_text
-        assert "upstash-host.example.com:6379" in cause_text
+        match = re.search(
+            r"connecting to (?P<host>[^:\s]+):(?P<port>\d+)", cause_text
+        )
+        assert match is not None
+        assert match.group("host") == "upstash-host.example.com"
+        assert match.group("port") == "6379"
 
     try:
         asyncio.run(run())
