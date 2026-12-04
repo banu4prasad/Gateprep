@@ -1,9 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { AxiosHeaders } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import toast from 'react-hot-toast'
 import { exitFullscreenBestEffort } from '@/utils/fullscreen'
 import { testAPI } from '../api/api'
+import useTestAnswerState from './useTestAnswerState'
 import useTestSubmission from './useTestSubmission'
 import type { ApiResponse, PracticeResult, SubmitResult } from '@/types/api'
 import type { TestQuestion } from '@/types/api'
@@ -583,5 +585,136 @@ describe('useTestSubmission NAT answers', () => {
     await waitFor(() => expect(result.current.submitting).toBe(false))
 
     expect(result.current.showConfirm).toBe(true)
+  })
+})
+
+describe('useTestSubmission + useTestAnswerState integration', () => {
+  const twoMcqQuestions: TestQuestion[] = [
+    {
+      id: 1,
+      question_type: 'mcq',
+      question_text: 'MCQ 1',
+      question_image_url: null,
+      options: ['A', 'B'],
+      option_images: null,
+      order_index: 0,
+      marks: 1,
+      negative_marks: 0,
+      subject: null,
+      topic: null,
+    },
+    {
+      id: 2,
+      question_type: 'mcq',
+      question_text: 'MCQ 2',
+      question_image_url: null,
+      options: ['A', 'B'],
+      option_images: null,
+      order_index: 1,
+      marks: 2,
+      negative_marks: 0.66,
+      subject: null,
+      topic: null,
+    },
+  ]
+
+  function useIntegratedSubmissionHarness(testQuestions: TestQuestion[] = twoMcqQuestions) {
+    const [current, setCurrent] = useState(0)
+    const answersRef = useRef<Record<number, string | undefined>>({})
+    const timingsRef = useRef<Record<number, number>>({})
+    const attemptRef = useRef({ id: 3 })
+    const questionsRef = useRef(testQuestions)
+    const testIdRef = useRef<number | string | undefined>(7)
+    const submitLockRef = useRef(false)
+    const navigate = vi.fn()
+
+    const answerState = useTestAnswerState({
+      current,
+      questions: testQuestions,
+      currentQuestion: testQuestions[current],
+      answersRef,
+      timingsRef,
+    })
+
+    const submission = useTestSubmission({
+      isPreview: false,
+      navigate,
+      attemptRef,
+      answersRef,
+      questionsRef,
+      timingsRef,
+      testIdRef,
+      submitLockRef,
+      commitNAT: answerState.commitNAT,
+      flushCurrentTiming: answerState.flushCurrentTiming,
+    })
+
+    return { ...answerState, ...submission, current, setCurrent }
+  }
+
+  it('includes an immediately clicked MCQ answer when submit runs in the same tick', async () => {
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+    const { result } = renderHook(() => useIntegratedSubmissionHarness())
+
+    await act(async () => {
+      result.current.setMCQ('B')
+      result.current.doSubmit()
+      await Promise.resolve()
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledExactlyOnceWith(7, 3, [
+      { question_id: 1, selected_answer: 'B', time_spent_seconds: 0 },
+      { question_id: 2, selected_answer: null, time_spent_seconds: 0 },
+    ])
+  })
+
+  it('includes final active question time (7s) and exact payload shape in submitTest', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+    const { result } = renderHook(() => useIntegratedSubmissionHarness())
+
+    act(() => {
+      result.current.setMCQ('A')
+      vi.advanceTimersByTime(2000)
+    })
+    act(() => result.current.setCurrent(1))
+    act(() => {
+      result.current.setMCQ('B')
+      vi.advanceTimersByTime(7000)
+    })
+
+    await act(async () => {
+      result.current.doSubmit()
+      await Promise.resolve()
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledExactlyOnceWith(7, 3, [
+      { question_id: 1, selected_answer: 'A', time_spent_seconds: 2 },
+      { question_id: 2, selected_answer: 'B', time_spent_seconds: 7 },
+    ])
+  })
+
+  it('includes final active question time (7s) and exact payload shape on timer-expiry auto-submit', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    vi.mocked(testAPI.submitTest).mockResolvedValueOnce(apiResponse(createPersistedResult(9)))
+    const { result } = renderHook(() => useIntegratedSubmissionHarness())
+
+    act(() => result.current.setCurrent(1))
+    act(() => {
+      result.current.setMCQ('A')
+      vi.advanceTimersByTime(7000)
+    })
+
+    await act(async () => {
+      result.current.handleTimerExpire()
+      await Promise.resolve()
+    })
+
+    expect(testAPI.submitTest).toHaveBeenCalledExactlyOnceWith(7, 3, [
+      { question_id: 1, selected_answer: null, time_spent_seconds: 0 },
+      { question_id: 2, selected_answer: 'A', time_spent_seconds: 7 },
+    ])
   })
 })

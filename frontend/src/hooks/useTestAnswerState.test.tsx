@@ -1,11 +1,14 @@
-import { act, renderHook } from '@testing-library/react'
-import { useRef, useState } from 'react'
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { StrictMode, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import NatInput from '../components/test/NatInput'
 import useTestAnswerState from './useTestAnswerState'
 import useTestProgress from './useTestProgress'
 import type { TestQuestion } from '@/types/api'
 
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
 })
 
@@ -316,5 +319,167 @@ describe('useTestAnswerState NAT sync and ref-first updates', () => {
     act(() => result.current.clearResponse())
     expect('3' in result.current.answers).toBe(false)
     expect('3' in result.current.answersRef.current).toBe(false)
+  })
+
+  it('removes deselected letters without duplicating them and sets MSQ answer to undefined when empty', () => {
+    const msqOnly = [makeQuestion(3, 'msq', ['A', 'B', 'C'])]
+    const { result } = renderHook(() => useTestNavigationState(msqOnly))
+
+    act(() => {
+      result.current.toggleMSQ('C')
+      result.current.toggleMSQ('A')
+      result.current.toggleMSQ('B')
+    })
+    expect(result.current.answers[3]).toBe('A,B,C')
+    expect(result.current.answersRef.current[3]).toBe('A,B,C')
+
+    act(() => result.current.toggleMSQ('B'))
+    expect(result.current.answers[3]).toBe('A,C')
+    expect(result.current.answersRef.current[3]).toBe('A,C')
+
+    act(() => {
+      result.current.toggleMSQ('A')
+      result.current.toggleMSQ('C')
+    })
+    expect(result.current.answers[3]).toBeUndefined()
+    expect(result.current.answersRef.current[3]).toBeUndefined()
+  })
+
+  it('keeps raw NAT text in the DOM input while storing trimmed values when typing with userEvent', async () => {
+    const natQuestion = makeQuestion(1, 'nat')
+    let latestAnswers: Record<number, string | undefined> = {}
+    const answersRef = { current: {} as Record<number, string | undefined> }
+
+    function NatHarness() {
+      const timingsRef = useRef<Record<number, number>>({})
+      const state = useTestAnswerState({
+        current: 0,
+        questions: [natQuestion],
+        currentQuestion: natQuestion,
+        answersRef,
+        timingsRef,
+      })
+      latestAnswers = state.answers
+
+      return (
+        <NatInput
+          value={state.natInput}
+          onChange={state.updateNatInput}
+          onCommit={state.commitNAT}
+          savedValue={state.answers[natQuestion.id]}
+        />
+      )
+    }
+
+    const user = userEvent.setup()
+    render(<NatHarness />)
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Numerical Answer' })
+
+    await user.type(input, '1.5')
+    expect(input.value).toBe('1.5')
+    expect(input.selectionStart).toBe(3)
+    expect(latestAnswers[1]).toBe('1.5')
+    expect(answersRef.current[1]).toBe('1.5')
+
+    await user.clear(input)
+    await user.type(input, '-')
+    expect(input.value).toBe('-')
+    expect(input.selectionStart).toBe(1)
+    expect(latestAnswers[1]).toBe('-')
+    expect(answersRef.current[1]).toBe('-')
+
+    await user.clear(input)
+    await user.type(input, '1.')
+    expect(input.value).toBe('1.')
+    expect(input.selectionStart).toBe(2)
+    expect(latestAnswers[1]).toBe('1.')
+    expect(answersRef.current[1]).toBe('1.')
+
+    await user.clear(input)
+    await user.type(input, ' 2 ')
+    expect(input.value).toBe(' 2 ')
+    expect(input.selectionStart).toBe(3)
+    expect(latestAnswers[1]).toBe('2')
+    expect(answersRef.current[1]).toBe('2')
+  })
+
+  it('does not double count timings or apply toggles twice under React StrictMode', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const strictQuestions = [
+      makeQuestion(1, 'nat'),
+      makeQuestion(2, 'mcq', ['A', 'B']),
+      makeQuestion(3, 'msq', ['A', 'B']),
+    ]
+    const externalAnswersRef = { current: {} as Record<number, string | undefined> }
+    const externalTimingsRef = { current: {} as Record<number, number> }
+
+    const { result, unmount } = renderHook(
+      () => {
+        const [current, setCurrent] = useState(0)
+        const state = useTestAnswerState({
+          current,
+          questions: strictQuestions,
+          currentQuestion: strictQuestions[current],
+          answersRef: externalAnswersRef,
+          timingsRef: externalTimingsRef,
+        })
+        return { ...state, current, setCurrent }
+      },
+      { wrapper: StrictMode },
+    )
+
+    act(() => vi.advanceTimersByTime(7000))
+    act(() => result.current.flushCurrentTiming())
+    expect(result.current.timings[1]).toBe(7)
+    expect(externalTimingsRef.current[1]).toBe(7)
+
+    act(() => result.current.setCurrent(1))
+    act(() => result.current.setMCQ('A'))
+    expect(result.current.answers[2]).toBe('A')
+    expect(externalAnswersRef.current[2]).toBe('A')
+
+    act(() => vi.advanceTimersByTime(5000))
+    act(() => result.current.setCurrent(2))
+    expect(result.current.timings[2]).toBe(5)
+    expect(externalTimingsRef.current[2]).toBe(5)
+
+    act(() => result.current.toggleMSQ('B'))
+    expect(result.current.answers[3]).toBe('B')
+    expect(externalAnswersRef.current[3]).toBe('B')
+
+    act(() => vi.advanceTimersByTime(4000))
+    unmount()
+    expect(externalTimingsRef.current).toEqual({ 1: 7, 2: 5, 3: 4 })
+  })
+
+  it.fails('flushes elapsed time to the active question when invoked via a stale flushCurrentTiming reference', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const answersRef = { current: {} as Record<number, string | undefined> }
+    const timingsRef = { current: {} as Record<number, number> }
+
+    const { result, rerender } = renderHook(
+      ({ current }: { current: number }) =>
+        useTestAnswerState({
+          current,
+          questions,
+          currentQuestion: questions[current],
+          answersRef,
+          timingsRef,
+        }),
+      { initialProps: { current: 0 } },
+    )
+
+    const capturedFlush = result.current.flushCurrentTiming
+
+    rerender({ current: 1 })
+    act(() => vi.advanceTimersByTime(5000))
+    act(() => capturedFlush())
+
+    expect(result.current.timings[2]).toBe(5)
+    expect(timingsRef.current[2]).toBe(5)
+    expect(result.current.timings[1]).toBeUndefined()
+    expect(timingsRef.current[1]).toBeUndefined()
   })
 })

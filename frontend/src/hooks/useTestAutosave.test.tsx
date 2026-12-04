@@ -1,9 +1,12 @@
 import { act, renderHook } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { AxiosHeaders } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testAPI } from '../api/api'
+import useTestAnswerState from './useTestAnswerState'
 import useTestAutosave from './useTestAutosave'
 import type { TestAutosaveParams } from './useTestAutosave'
+import type { TestQuestion } from '@/types/api'
 
 vi.mock('../api/api', () => ({
   testAPI: { saveAnswers: vi.fn() },
@@ -226,5 +229,95 @@ describe('useTestAutosave', () => {
       await tick()
       expect(testAPI.saveAnswers).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('pins autosave payload shape and confirms autosave does not flush active question timing', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    vi.mocked(testAPI.saveAnswers).mockResolvedValue({
+      data: { message: 'Saved' },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    })
+
+    const testQuestions: TestQuestion[] = [
+      {
+        id: 1,
+        question_type: 'mcq',
+        question_text: 'Q1',
+        question_image_url: null,
+        options: ['A', 'B'],
+        option_images: null,
+        order_index: 0,
+        marks: 1,
+        negative_marks: 0,
+        subject: null,
+        topic: null,
+      },
+      {
+        id: 2,
+        question_type: 'mcq',
+        question_text: 'Q2',
+        question_image_url: null,
+        options: ['A', 'B'],
+        option_images: null,
+        order_index: 1,
+        marks: 1,
+        negative_marks: 0,
+        subject: null,
+        topic: null,
+      },
+    ]
+    const attempt = { id: 3 }
+
+    const { result } = renderHook(() => {
+      const [current, setCurrent] = useState(0)
+      const answersRef = useRef<Record<number, string | undefined>>({})
+      const timingsRef = useRef<Record<number, number>>({})
+      const attemptRef = useRef(attempt)
+      const testIdRef = useRef<number | string | undefined>(7)
+      const submitLockRef = useRef(false)
+      const answerState = useTestAnswerState({
+        current,
+        questions: testQuestions,
+        currentQuestion: testQuestions[current],
+        answersRef,
+        timingsRef,
+      })
+
+      useTestAutosave({
+        attempt,
+        isPreview: false,
+        answersRef,
+        timingsRef,
+        attemptRef,
+        testIdRef,
+        submitLockRef,
+      })
+
+      return { ...answerState, setCurrent }
+    })
+
+    act(() => result.current.setMCQ('A'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000)
+    })
+
+    // Intentional: autosave deliberately reports only timings flushed on question switch or submit so 30s ticks do not mutate timingsRef, bust the snapshot diff, and trigger a full backend save with a row lock each tick.
+    expect(testAPI.saveAnswers).toHaveBeenCalledExactlyOnceWith(7, 3, [
+      { question_id: 1, selected_answer: 'A', time_spent_seconds: 0 },
+    ])
+
+    act(() => result.current.setCurrent(1))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000)
+    })
+
+    expect(testAPI.saveAnswers).toHaveBeenCalledTimes(2)
+    expect(testAPI.saveAnswers).toHaveBeenLastCalledWith(7, 3, [
+      { question_id: 1, selected_answer: 'A', time_spent_seconds: 30 },
+    ])
   })
 })
