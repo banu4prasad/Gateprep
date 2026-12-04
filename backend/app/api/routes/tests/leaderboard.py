@@ -149,14 +149,23 @@ async def get_leaderboard(
         )
 
     if current_user_rank is None:
-        first_attempt_ids = _first_attempt_ids_subquery(db, test_id)
-        first_attempts = db.query(TestAttempt).join(
-            first_attempt_ids, TestAttempt.id == first_attempt_ids.c.attempt_id
-        )
+        # Mathematically identical to selecting min(id) per user and filtering
+        # by user_id, using ix_test_attempts_test_id_status_user_id directly.
         current_attempt = (
-            first_attempts.filter(TestAttempt.user_id == current_user.id).first()
+            db.query(TestAttempt)
+            .filter(
+                TestAttempt.test_id == test_id,
+                TestAttempt.user_id == current_user.id,
+                TestAttempt.status == TestStatus.submitted,
+            )
+            .order_by(TestAttempt.id.asc())
+            .first()
         )
         if current_attempt:
+            first_attempt_ids = _first_attempt_ids_subquery(db, test_id)
+            first_attempts = db.query(TestAttempt).join(
+                first_attempt_ids, TestAttempt.id == first_attempt_ids.c.attempt_id
+            )
             current_score = current_attempt.score or 0.0
             score_before = func.coalesce(TestAttempt.score, 0.0)
             current_user_rank = (

@@ -477,15 +477,17 @@ def test_leaderboard_query_counts_per_path(lb_env):
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u3).status_code == 200
         assert len(queries) == 1
 
-        # 4. Off-page participant (u5): shared cache HIT + 2 per-request queries (attempt lookup + rank count) = 3
+        # 4. Off-page participant (u5): shared cache HIT + 2 per-request queries (direct attempt lookup + rank count) = 3
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u5).status_code == 200
         assert len(queries) == 3
+        assert "group by" not in queries[1].lower()
 
-        # 5. Non-participant (u7): shared cache HIT + 1 per-request query (attempt lookup) = 2
+        # 5. Non-participant (u7): shared cache HIT + 1 per-request query (direct attempt lookup) = 2
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u7).status_code == 200
         assert len(queries) == 2
+        assert "group by" not in queries[1].lower()
     finally:
         event.remove(engine, "before_cursor_execute", before_cursor_execute)
 
