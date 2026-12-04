@@ -170,6 +170,7 @@ TDD is preferred for non-trivial backend work, but do not block simple safe fixe
 - Be careful with:
   - `DATABASE_URL`
   - `SECRET_KEY`
+  - `PROXY_SHARED_SECRET` (must match between HF and Vercel, >= 32 chars recommended; rotation causes brief fallback to the shared bucket and `"Ignoring X-Client-IP"` warnings)
   - Cloudinary credentials
   - CORS settings
   - `AUTH_COOKIE_SECURE`
