@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List, Optional
 from pydantic import (
     BaseModel,
@@ -34,6 +35,48 @@ class TestPatch(BaseModel):
     series_name: Optional[str] = None
     test_type: Optional[str] = None
     subject: Optional[str] = None
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self):
+        # The handler applies only explicitly sent fields (exclude_unset), so an
+        # explicit null clears an optional column. These columns are NOT NULL.
+        for field in ("title", "duration_minutes", "is_published", "series_order"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class AdminTestOut(BaseModel):
+    id: int
+    title: str
+    description: Optional[str] = None
+    duration_minutes: int
+    total_marks: float
+    question_count: int
+    series_id: Optional[int] = None
+    series_order: int
+    is_published: bool
+    created_at: datetime
+    category: Optional[str] = None
+    series_name: Optional[str] = None
+    test_type: Optional[str] = None
+    subject: Optional[str] = None
+
+
+class AdminTestCreateOut(BaseModel):
+    id: int
+    title: str
+    question_count: int
+    total_marks: float
+
+
+class AdminTestUpdateOut(BaseModel):
+    message: str
+    is_published: bool
+
+
+class AdminMessageOut(BaseModel):
+    message: str
 
 class QuestionValidationMixin(BaseModel):
     @model_validator(mode="after")

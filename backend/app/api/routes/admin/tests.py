@@ -1,55 +1,32 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, or_
+import logging
+from collections.abc import Sequence
+from typing import Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
 from app.core.database import get_db
-from app.models.models import Question, Test, TestAttempt, UserAnswer
+from app.models.models import Question, Test, TestAttempt, TestSeries, UserAnswer
 from app.services.cloudinary_service import (
     cloudinary_public_id_from_url,
     delete_image,
 )
-from .schemas import TestCreate, TestPatch
+from .schemas import (
+    AdminMessageOut,
+    AdminTestCreateOut,
+    AdminTestOut,
+    AdminTestUpdateOut,
+    TestCreate,
+    TestPatch,
+)
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
-@router.get("/tests")
-def list_tests(db: Session = Depends(get_db), _=Depends(require_admin)):
-    results = (
-        db.query(Test, func.count(Question.id).label("question_count"))
-        .outerjoin(Question, Test.id == Question.test_id)
-        .group_by(Test.id)
-        .order_by(Test.created_at.desc())
-        .all()
-    )
-    return [
-        {
-            "id": test.id,
-            "title": test.title,
-            "description": test.description,
-            "duration_minutes": test.duration_minutes,
-            "total_marks": test.total_marks,
-            "question_count": question_count,
-            "series_id": test.series_id,
-            "is_published": test.is_published,
-            "created_at": test.created_at,
-            "category": test.category,
-            "series_name": test.series_name,
-            "test_type": test.test_type,
-            "subject": test.subject,
-        }
-        for test, question_count in results
-    ]
 
-@router.get("/tests/{test_id}")
-def get_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_admin)):
-    test = db.query(Test).filter(Test.id == test_id).first()
-    if not test:
-        raise HTTPException(status_code=404, detail="Not found")
-    question_count = (
-        db.query(func.count(Question.id)).filter(Question.test_id == test_id).scalar()
-        or 0
-    )
+def _serialize_admin_test(test: Test, question_count: int) -> dict:
     return {
         "id": test.id,
         "title": test.title,
@@ -58,6 +35,7 @@ def get_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_admi
         "total_marks": test.total_marks,
         "question_count": question_count,
         "series_id": test.series_id,
+        "series_order": test.series_order,
         "is_published": test.is_published,
         "created_at": test.created_at,
         "category": test.category,
@@ -66,12 +44,56 @@ def get_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_admi
         "subject": test.subject,
     }
 
-@router.post("/tests", status_code=201)
+
+def _ensure_series_exists(db: Session, series_id: Optional[int]) -> None:
+    if series_id is None:
+        return
+    exists = db.query(TestSeries.id).filter(TestSeries.id == series_id).first()
+    if exists is None:
+        raise HTTPException(status_code=404, detail="Test series not found")
+
+
+def _safe_delete_images(public_ids: Sequence[str | None]) -> None:
+    """Delete Cloudinary assets by public ID, logging instead of propagating errors."""
+    for public_id in dict.fromkeys(pid for pid in public_ids if pid):
+        try:
+            delete_image(public_id)
+        except Exception:
+            logger.exception("Failed to delete Cloudinary asset %s", public_id)
+
+
+@router.get("/tests", response_model=list[AdminTestOut])
+def list_tests(db: Session = Depends(get_db), _=Depends(require_admin)):
+    results = (
+        db.query(Test, func.count(Question.id).label("question_count"))
+        .outerjoin(Question, Test.id == Question.test_id)
+        .group_by(Test.id)
+        .order_by(Test.created_at.desc())
+        .all()
+    )
+    return [_serialize_admin_test(test, count) for test, count in results]
+
+
+@router.get("/tests/{test_id}", response_model=AdminTestOut)
+def get_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_admin)):
+    test = db.query(Test).filter(Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Not found")
+    question_count = (
+        db.query(func.count(Question.id)).filter(Question.test_id == test_id).scalar()
+        or 0
+    )
+    return _serialize_admin_test(test, question_count)
+
+
+@router.post("/tests", status_code=201, response_model=AdminTestCreateOut)
 def create_test(
     payload: TestCreate,
     db: Session = Depends(get_db),
     current=Depends(require_admin),
 ):
+    _ensure_series_exists(db, payload.series_id)
+
     test = Test(
         title=payload.title,
         description=payload.description,
@@ -97,7 +119,8 @@ def create_test(
         "total_marks": 0.0,
     }
 
-@router.patch("/tests/{test_id}")
+
+@router.patch("/tests/{test_id}", response_model=AdminTestUpdateOut)
 def update_test(
     test_id: int,
     payload: TestPatch,
@@ -109,58 +132,76 @@ def update_test(
         raise HTTPException(status_code=404, detail="Not found")
 
     if payload.is_published is True and not test.is_published:
-        question_count = (
-            db.query(Question.id).filter(Question.test_id == test_id).count()
+        has_question = (
+            db.query(Question.id).filter(Question.test_id == test_id).first()
+            is not None
         )
-        if question_count == 0:
+        if not has_question:
             raise HTTPException(
                 status_code=400,
                 detail="Cannot publish a test with 0 questions. Please add questions first.",
             )
 
-    update_data = payload.model_dump(exclude_none=True)
+    # exclude_unset (not exclude_none): an explicit null clears a nullable column.
+    # Null for NOT NULL columns is rejected by TestPatch before we get here.
+    update_data = payload.model_dump(exclude_unset=True)
+    if "series_id" in update_data:
+        _ensure_series_exists(db, update_data["series_id"])
+
     for key, val in update_data.items():
         if hasattr(test, key):
             setattr(test, key, val)
     db.commit()
     return {"message": "Updated", "is_published": test.is_published}
 
-@router.delete("/tests/{test_id}")
-def delete_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_admin)):
+
+@router.delete("/tests/{test_id}", response_model=AdminMessageOut)
+def delete_test(
+    test_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    _=Depends(require_admin),
+):
     test = db.query(Test).filter(Test.id == test_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="Not found")
 
-    questions = db.query(Question).filter(Question.test_id == test_id).all()
-    image_public_ids = []
-    for question in questions:
-        if question.question_image_id:
-            image_public_ids.append(question.question_image_id)
-        for image_url in (question.option_images or {}).values():
+    # Only the image columns: full Question rows carry question_text and options.
+    question_rows = (
+        db.query(Question.question_image_id, Question.option_images)
+        .filter(Question.test_id == test_id)
+        .all()
+    )
+    image_public_ids: list[str] = []
+    for question_image_id, option_images in question_rows:
+        if question_image_id:
+            image_public_ids.append(question_image_id)
+        for image_url in (option_images or {}).values():
             public_id = cloudinary_public_id_from_url(image_url)
-            if public_id and public_id not in image_public_ids:
+            if public_id:
                 image_public_ids.append(public_id)
 
-    question_ids = [question.id for question in questions]
-    attempt_ids = [
-        attempt_id
-        for (attempt_id,) in db.query(TestAttempt.id)
-        .filter(TestAttempt.test_id == test_id)
-        .all()
-    ]
-    answer_query = db.query(UserAnswer)
-    if question_ids or attempt_ids:
-        answer_filters = []
-        if question_ids:
-            answer_filters.append(UserAnswer.question_id.in_(question_ids))
-        if attempt_ids:
-            answer_filters.append(UserAnswer.attempt_id.in_(attempt_ids))
-        answer_query.filter(or_(*answer_filters)).delete(synchronize_session=False)
+    # Subqueries keep this a single SQL statement each (no id lists in Python);
+    # synchronize_session=False stops SQLAlchemy fetching every deleted row back.
+    question_ids = select(Question.id).where(Question.test_id == test_id)
+    attempt_ids = select(TestAttempt.id).where(TestAttempt.test_id == test_id)
+    db.execute(
+        delete(UserAnswer)
+        .where(UserAnswer.question_id.in_(question_ids))
+        .execution_options(synchronize_session=False)
+    )
+    db.execute(
+        delete(UserAnswer)
+        .where(UserAnswer.attempt_id.in_(attempt_ids))
+        .execution_options(synchronize_session=False)
+    )
 
     db.delete(test)
     db.commit()
 
-    for public_id in image_public_ids:
-        delete_image(public_id)
+    # After commit and after the response: a Cloudinary failure or slow loop can
+    # no longer 500/504 a delete that already happened.
+    if image_public_ids:
+        background_tasks.add_task(_safe_delete_images, image_public_ids)
 
     return {"message": "Deleted"}
