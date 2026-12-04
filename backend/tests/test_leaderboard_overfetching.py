@@ -299,7 +299,7 @@ def test_leaderboard_rejects_page_sizes_above_maximum(
     assert response.status_code == 422
 
 
-def test_leaderboard_cache_key_includes_page_parameters_and_user():
+def test_leaderboard_cache_key_includes_page_parameters_and_excludes_user():
     request = SimpleNamespace(
         path_params={"test_id": 42},
         query_params={"limit": "20", "offset": "0"},
@@ -308,11 +308,13 @@ def test_leaderboard_cache_key_includes_page_parameters_and_user():
 
     first_page_key = _leaderboard_cache_key_builder(
         get_leaderboard,
+        namespace="leaderboard",
         request=request,
         kwargs={"current_user": current_user},
     )
     second_page_key = _leaderboard_cache_key_builder(
         get_leaderboard,
+        namespace="leaderboard",
         request=SimpleNamespace(
             path_params={"test_id": 42},
             query_params={"limit": "20", "offset": "20"},
@@ -321,12 +323,25 @@ def test_leaderboard_cache_key_includes_page_parameters_and_user():
     )
     other_user_key = _leaderboard_cache_key_builder(
         get_leaderboard,
+        namespace="leaderboard",
         request=request,
         kwargs={"current_user": SimpleNamespace(id=8)},
     )
+    same_kwargs_diff_db = _leaderboard_cache_key_builder(
+        get_leaderboard,
+        namespace="leaderboard",
+        kwargs={"test_id": 42, "limit": 20, "offset": 0, "db": object()},
+    )
+    same_kwargs_another_db = _leaderboard_cache_key_builder(
+        get_leaderboard,
+        namespace="leaderboard",
+        kwargs={"test_id": 42, "limit": 20, "offset": 0, "db": object()},
+    )
 
     assert first_page_key != second_page_key
-    assert first_page_key != other_user_key
+    assert first_page_key == other_user_key
+    assert same_kwargs_diff_db == same_kwargs_another_db
+    assert "user:" not in first_page_key
 
 
 def test_result_payload_populates_topper_details(

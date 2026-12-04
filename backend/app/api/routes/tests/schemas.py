@@ -75,7 +75,7 @@ class LeaderboardEntryResponse(BaseModel):
     total_marks: int | float | None
     percentage: int | float
     submitted_at: LegacyDatetime | None
-    tab_violations: int
+    tab_violations: int | None
     is_current_user: bool
 
 
