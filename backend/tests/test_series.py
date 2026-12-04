@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.main import app as fastapi_app
-from app.models.models import User, UserRole, TestSeries, Test, TestAttempt, TestStatus
+from app.models.models import User, UserRole, TestSeries, Test, TestAttempt, TestStatus, Question
 from app.core.security import create_access_token
 from app.core.config import settings
 
@@ -192,3 +192,144 @@ def test_delete_series_admin(client, db_session, sample_series, admin_user):
 def test_delete_series_not_found(client, db_session, admin_user):
     resp = client.delete("/series/999", cookies=_auth_cookie(admin_user, db_session))
     assert resp.status_code == 404
+    assert resp.json()["detail"] == "Series not found"
+
+
+def test_delete_series_resets_series_order(client, db_session, sample_series, admin_user):
+    resp = client.delete(
+        f"/series/{sample_series.id}", cookies=_auth_cookie(admin_user, db_session)
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"message": "Deleted"}
+
+    # series_order is NOT NULL, so unlinked tests fall back to the column default (0)
+    orders = [t.series_order for t in db_session.query(Test).filter_by(series_id=None)]
+    assert orders == [0, 0, 0]
+
+
+def test_create_series_trims_and_hides_internal_fields(client, db_session, admin_user):
+    resp = client.post(
+        "/series",
+        json={"title": "  Padded Title  ", "description": "   "},
+        cookies=_auth_cookie(admin_user, db_session),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["title"] == "Padded Title"
+    assert body["description"] is None
+    assert body["test_count"] == 0
+    assert body["completed_count"] == 0
+    assert "created_by" not in body
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"title": ""},
+        {"title": "   "},
+        {"title": "a" * 201},
+        {"title": "ok", "description": "a" * 2001},
+    ],
+)
+def test_create_series_rejects_invalid_payload(client, db_session, admin_user, payload):
+    resp = client.post(
+        "/series", json=payload, cookies=_auth_cookie(admin_user, db_session)
+    )
+    assert resp.status_code == 422
+    assert db_session.query(TestSeries).count() == 0
+
+
+def test_get_series_tests_orders_ties_by_id(client, db_session, admin_user, aspirant_user):
+    series = TestSeries(title="Ties", created_by=admin_user.id)
+    db_session.add(series)
+    db_session.commit()
+    db_session.add_all(
+        [
+            Test(
+                title=f"Tie {i}",
+                series_id=series.id,
+                is_published=True,
+                duration_minutes=60,
+                total_marks=10,
+                created_by=admin_user.id,
+                series_order=1,
+            )
+            for i in range(5)
+        ]
+    )
+    db_session.commit()
+
+    resp = client.get(
+        f"/series/{series.id}/tests", cookies=_auth_cookie(aspirant_user, db_session)
+    )
+    assert resp.status_code == 200
+    ids = [t["id"] for t in resp.json()["tests"]]
+    assert len(ids) == 5
+    assert ids == sorted(ids)
+
+
+def test_get_series_tests_question_counts_scoped_to_series(
+    client, db_session, sample_series, admin_user, aspirant_user
+):
+    other = TestSeries(title="Other Series", created_by=admin_user.id)
+    db_session.add(other)
+    db_session.commit()
+    other_test = Test(
+        title="Other Test",
+        series_id=other.id,
+        is_published=True,
+        duration_minutes=60,
+        total_marks=10,
+        created_by=admin_user.id,
+        series_order=1,
+    )
+    db_session.add(other_test)
+    db_session.commit()
+
+    test1 = db_session.query(Test).filter_by(title="Test 1").first()
+    db_session.add_all(
+        [
+            Question(test_id=test1.id, question_text="q1", correct_answer="A", options=["A", "B"]),
+            Question(test_id=test1.id, question_text="q2", correct_answer="A", options=["A", "B"]),
+            Question(test_id=other_test.id, question_text="q3", correct_answer="A", options=["A", "B"]),
+        ]
+    )
+    db_session.commit()
+
+    resp = client.get(
+        f"/series/{sample_series.id}/tests",
+        cookies=_auth_cookie(aspirant_user, db_session),
+    )
+    assert resp.status_code == 200
+    counts = {t["title"]: t["question_count"] for t in resp.json()["tests"]}
+    assert counts == {"Test 1": 2, "Test 2": 0}
+
+
+def test_list_series_completed_count_ignores_standalone_tests(
+    client, db_session, sample_series, admin_user, aspirant_user
+):
+    standalone = Test(
+        title="Standalone",
+        series_id=None,
+        is_published=True,
+        duration_minutes=60,
+        total_marks=10,
+        created_by=admin_user.id,
+    )
+    db_session.add(standalone)
+    db_session.commit()
+    db_session.add(
+        TestAttempt(
+            user_id=aspirant_user.id,
+            test_id=standalone.id,
+            status=TestStatus.submitted,
+            score=5.0,
+        )
+    )
+    db_session.commit()
+
+    resp = client.get("/series", cookies=_auth_cookie(aspirant_user, db_session))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data) == 1
+    assert data[0]["completed_count"] == 0

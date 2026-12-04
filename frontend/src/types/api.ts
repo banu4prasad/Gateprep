@@ -187,5 +187,6 @@ export type ResetPasswordResponse = components['schemas']['ResetPasswordResponse
 export type AdminResponse = unknown
 // TODO(response_model): add response models for bookmark routes.
 export type BookmarkResponse = unknown
-// TODO(response_model): add response models for series routes.
-export type SeriesResponse = unknown
+export type SeriesOut = components['schemas']['SeriesOut']
+export type SeriesTestsResponse = components['schemas']['SeriesTestsResponse']
+export type SeriesMessageResponse = components['schemas']['SeriesMessageResponse']
