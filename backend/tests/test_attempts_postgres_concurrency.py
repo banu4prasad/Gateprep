@@ -11,8 +11,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.api.routes.tests import attempts as attempts_module
-from app.api.routes.tests.attempts import save_answers, submit_test
-from app.api.routes.tests.schemas import AnswerSubmit, BulkAnswerSubmit
+from app.api.routes.tests.attempts import save_answers, submit_test, update_violations
+from app.api.routes.tests.schemas import AnswerSubmit, BulkAnswerSubmit, ViolationUpdate
 from app.core.database import Base
 from app.models.models import (
     Question,
@@ -336,3 +336,84 @@ def test_postgres_concurrent_save_answers_and_submit_serialize(pg_db, monkeypatc
         persisted = s.query(UserAnswer).filter_by(attempt_id=attempt_id).one()
         assert persisted.selected_answer == "B"
         assert persisted.time_spent_seconds == 12
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_POSTGRES_URL"),
+    reason="Requires TEST_POSTGRES_URL pointing to a local gp_test* PostgreSQL DB",
+)
+def test_postgres_concurrent_update_violations_is_monotonic(pg_db):
+    SessionLocal, user_id, test_id, _ = pg_db
+
+    with SessionLocal() as s:
+        attempt = TestAttempt(
+            user_id=user_id,
+            test_id=test_id,
+            status=TestStatus.in_progress,
+            started_at=datetime.now(timezone.utc),
+        )
+        s.add(attempt)
+        s.commit()
+        s.refresh(attempt)
+        attempt_id = attempt.id
+
+    updates = [
+        (9, 4),
+        (2, 8),
+        (7, 1),
+        (1, 11),
+        (10, 2),
+        (4, 6),
+        (8, 3),
+        (3, 5),
+    ]
+    barrier = threading.Barrier(len(updates))
+    outcomes: list[tuple[str, object]] = []
+    outcomes_lock = threading.Lock()
+
+    def _run_patch(tab_val: int, fs_val: int) -> None:
+        db = SessionLocal()
+        try:
+            user = db.query(User).filter(User.id == user_id).one()
+            payload = ViolationUpdate(
+                tab_violations=tab_val,
+                fullscreen_violations=fs_val,
+            )
+            barrier.wait(timeout=10)
+            resp = update_violations(
+                test_id, attempt_id, payload, db=db, current_user=user
+            )
+            with outcomes_lock:
+                outcomes.append(("ok", resp))
+        except HTTPException as exc:
+            db.rollback()
+            with outcomes_lock:
+                outcomes.append(("http", exc.status_code))
+        except Exception as exc:
+            db.rollback()
+            with outcomes_lock:
+                outcomes.append(("err", exc))
+        finally:
+            db.close()
+
+    threads = [
+        threading.Thread(target=_run_patch, args=(tab_val, fs_val))
+        for tab_val, fs_val in updates
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+
+    assert len(outcomes) == len(updates)
+    unexpected = [val for kind, val in outcomes if kind == "err"]
+    assert not unexpected, f"Concurrent update_violations raised 5xx/unexpected error: {unexpected!r}"
+    http_5xx = [code for kind, code in outcomes if kind == "http" and isinstance(code, int) and code >= 500]
+    assert not http_5xx, f"Concurrent update_violations returned 5xx: {http_5xx!r}"
+    assert all(kind == "ok" and val == {"message": "Updated"} for kind, val in outcomes)
+
+    with SessionLocal() as s:
+        refreshed = s.get(TestAttempt, attempt_id)
+        assert refreshed is not None
+        assert refreshed.tab_violations == max(tab for tab, _ in updates)
+        assert refreshed.fullscreen_violations == max(fs for _, fs in updates)

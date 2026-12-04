@@ -1,4 +1,5 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminAPI, testAPI } from '../api/api'
 import useAttemptLifecycle from './useAttemptLifecycle'
@@ -116,6 +117,47 @@ describe('useAttemptLifecycle resume', () => {
     expect(options.setVisited).toHaveBeenCalledWith(new Set([5]))
     expect(testAPI.startTest).toHaveBeenCalledExactlyOnceWith(7)
     expect(testAPI.getQuestions).toHaveBeenCalledExactlyOnceWith(7, 20)
+  })
+
+  it('hydrates tabViolRef, fsViolRef, and violation state counts from resumed startTest data', async () => {
+    vi.useFakeTimers()
+    const attemptData: AttemptStart = {
+      id: 21,
+      test_id: 7,
+      status: 'in_progress',
+      started_at: '2026-01-01T10:00:00Z',
+      submitted_at: null,
+      score: null,
+      total_marks: null,
+      tab_violations: 1,
+      fullscreen_violations: 2,
+      server_time: '2026-01-01T10:00:00Z',
+      answers: [],
+      attempt_number: 2,
+      max_attempts: 6,
+    }
+    vi.mocked(testAPI.startTest).mockResolvedValueOnce(apiResponse(attemptData))
+    vi.mocked(testAPI.getQuestions).mockResolvedValueOnce(apiResponse([]))
+
+    const baseOptions = createOptions(7)
+    const { result } = renderHook(() => {
+      const [tabViolations, setTabViolations] = useState(0)
+      const [fsViolations, setFsViolations] = useState(0)
+      const lifecycle = useAttemptLifecycle({
+        ...baseOptions,
+        setTabViolations,
+        setFsViolations,
+      })
+      return { ...lifecycle, tabViolations, fsViolations }
+    })
+
+    act(() => result.current.setAccepted(true))
+    await act(async () => result.current.beginTest())
+
+    expect(baseOptions.tabViolRef.current).toBe(1)
+    expect(baseOptions.fsViolRef.current).toBe(2)
+    expect(result.current.tabViolations).toBe(1)
+    expect(result.current.fsViolations).toBe(2)
   })
 })
 

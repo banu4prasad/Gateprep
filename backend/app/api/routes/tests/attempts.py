@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import Any, List
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_aspirant
@@ -414,12 +415,27 @@ def update_violations(
 ):
     attempt = _require_active_attempt(db, current_user.id, test_id, attempt_id)
 
-    if payload.tab_violations is not None:
-        attempt.tab_violations = max(attempt.tab_violations, payload.tab_violations)
-    if payload.fullscreen_violations is not None:
-        attempt.fullscreen_violations = max(
-            attempt.fullscreen_violations, payload.fullscreen_violations
+    values: dict[Any, Any] = {}
+    for col, value in (
+        (TestAttempt.tab_violations, payload.tab_violations),
+        (TestAttempt.fullscreen_violations, payload.fullscreen_violations),
+    ):
+        if value is not None:
+            current_val = func.coalesce(col, 0)
+            values[col] = case((current_val < value, value), else_=current_val)
+
+    if values:
+        updated = (
+            db.query(TestAttempt)
+            .filter(
+                TestAttempt.id == attempt.id,
+                TestAttempt.status != TestStatus.submitted,
+            )
+            .update(values, synchronize_session=False)
         )
+        if updated == 0:
+            db.rollback()
+            raise HTTPException(status_code=400, detail="Invalid attempt")
     db.commit()
     return {"message": "Updated"}
 

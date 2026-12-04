@@ -257,5 +257,5 @@ class PracticeResultHtmlRequest(BaseModel):
 
 
 class ViolationUpdate(BaseModel):
-    tab_violations: Optional[int] = Field(default=None, ge=0)
-    fullscreen_violations: Optional[int] = Field(default=None, ge=0)
+    tab_violations: Optional[int] = Field(default=None, ge=0, le=100)
+    fullscreen_violations: Optional[int] = Field(default=None, ge=0, le=100)

@@ -475,3 +475,211 @@ def test_save_practice_branch_submit_expired_and_double_submit(lifecycle_setup):
         "detail": "Test attempt expired. Please start a new attempt."
     }
     assert session.get(TestAttempt, expired["id"]) is None
+
+
+def test_update_violations_monotonic_max_partial_updates_and_four(lifecycle_setup):
+    client, session, owner, _, _, test, _, _ = lifecycle_setup
+    cookies = _cookies(owner, session)
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+
+    # Independent partial updates and monotonic max(existing, new) across sequential calls.
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"tab_violations": 1},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"fullscreen_violations": 2},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 1
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 2
+
+    # Out-of-order lower updates never reduce stored counters.
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"tab_violations": 3},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"tab_violations": 2},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"fullscreen_violations": 3},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"fullscreen_violations": 2},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 3
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 3
+
+    # Counter value 4 (e.g. post-failed-autosubmit event) is accepted and stored.
+    resp_four = client.patch(
+        f"/tests/{test.id}/attempt/{attempt_id}/violations",
+        json={"tab_violations": 4, "fullscreen_violations": 4},
+        cookies=cookies,
+    )
+    _assert_json(resp_four, {"message": "Updated"})
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 4
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 4
+
+
+def test_update_violations_validation_auth_empty_body_and_submitted(lifecycle_setup):
+    client, session, owner, other, _, test, _, _ = lifecycle_setup
+    owner_cookies = _cookies(owner, session)
+    other_cookies = _cookies(other, session)
+    attempt_id = client.post(
+        f"/tests/{test.id}/start", cookies=owner_cookies
+    ).json()["id"]
+
+    # Negative counts fail Pydantic validation without altering stored counts.
+    for field in ("tab_violations", "fullscreen_violations"):
+        resp = client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={field: -1},
+            cookies=owner_cookies,
+        )
+        assert resp.status_code == 422
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 0
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 0
+
+    # Empty body succeeds cleanly as a no-op on an active attempt.
+    _assert_json(
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={},
+            cookies=owner_cookies,
+        ),
+        {"message": "Updated"},
+    )
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 0
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 0
+
+    # Seed active counts before testing wrong user and post-submit immutability.
+    client.patch(
+        f"/tests/{test.id}/attempt/{attempt_id}/violations",
+        json={"tab_violations": 1, "fullscreen_violations": 2},
+        cookies=owner_cookies,
+    )
+
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"tab_violations": 3, "fullscreen_violations": 3},
+            cookies=other_cookies,
+        ).status_code
+        == 404
+    )
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 1
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 2
+
+    assert (
+        client.post(
+            f"/tests/{test.id}/attempt/{attempt_id}/submit",
+            json={"answers": []},
+            cookies=owner_cookies,
+        ).status_code
+        == 200
+    )
+
+    for body in ({"tab_violations": 3, "fullscreen_violations": 3}, {}):
+        rejected = client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json=body,
+            cookies=owner_cookies,
+        )
+        assert rejected.status_code == 400
+        assert rejected.json() == {"detail": "Invalid attempt"}
+    assert _snapshot(session, attempt_id)["attempt"]["tab_violations"] == 1
+    assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 2
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("tab_violations", 101),
+        ("fullscreen_violations", 101),
+        ("tab_violations", 2147483648),
+        ("fullscreen_violations", 2147483648),
+    ],
+)
+def test_update_violations_rejects_excessive_values(lifecycle_setup, field, value):
+    client, session, owner, _, _, test, _, _ = lifecycle_setup
+    cookies = _cookies(owner, session)
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+
+    resp = client.patch(
+        f"/tests/{test.id}/attempt/{attempt_id}/violations",
+        json={field: value},
+        cookies=cookies,
+    )
+    assert resp.status_code == 422
+
+
+def test_update_violations_racing_submit_does_not_modify_submitted_attempt(
+    lifecycle_setup, monkeypatch
+):
+    client, session, owner, _, _, test, _, _ = lifecycle_setup
+    cookies = _cookies(owner, session)
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"tab_violations": 1, "fullscreen_violations": 2},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+
+    real_require = attempts_module._require_active_attempt
+
+    def _require_then_submit(db, user_id, target_test_id, target_attempt_id, **kwargs):
+        attempt = real_require(
+            db, user_id, target_test_id, target_attempt_id, **kwargs
+        )
+        # Simulate submit_test committing status=submitted before the atomic UPDATE runs.
+        db.query(TestAttempt).filter(TestAttempt.id == attempt.id).update(
+            {"status": TestStatus.submitted}, synchronize_session=False
+        )
+        db.commit()
+        return attempt
+
+    monkeypatch.setattr(attempts_module, "_require_active_attempt", _require_then_submit)
+
+    resp = client.patch(
+        f"/tests/{test.id}/attempt/{attempt_id}/violations",
+        json={"tab_violations": 3, "fullscreen_violations": 3},
+        cookies=cookies,
+    )
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": "Invalid attempt"}
+
+    snapshot = _snapshot(session, attempt_id)
+    assert snapshot["attempt"]["status"] == "submitted"
+    assert snapshot["attempt"]["tab_violations"] == 1
+    assert snapshot["attempt"]["fullscreen_violations"] == 2
