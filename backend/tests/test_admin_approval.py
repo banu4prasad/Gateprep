@@ -142,17 +142,17 @@ def test_admin_activates_user(client, db_session, admin_user):
     user = User(email="inactive@test.com", full_name="Inactive", hashed_password=hash_password("pass"), role=UserRole.user, is_active=False)
     db_session.add(user)
     db_session.commit()
-    response = client.patch(f"/admin/users/{user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    response = client.patch(f"/admin/users/{user.id}/status", json={"is_active": True}, cookies=_auth_cookie(admin_user, db_session))
     assert response.status_code == 200
     assert response.json()["is_active"] == True
 
 def test_admin_deactivates_user(client, db_session, admin_user, regular_user):
-    response = client.patch(f"/admin/users/{regular_user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    response = client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": False}, cookies=_auth_cookie(admin_user, db_session))
     assert response.status_code == 200
     assert response.json()["is_active"] == False
 
 def test_deactivated_user_cannot_login(client, db_session, admin_user, regular_user):
-    client.patch(f"/admin/users/{regular_user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": False}, cookies=_auth_cookie(admin_user, db_session))
     response = client.post("/auth/login", json={"email": "user@test.com", "password": "pass"})
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid email or password"
@@ -161,7 +161,7 @@ def test_deactivated_user_session_invalidated(client, db_session, admin_user, re
     cookies = _auth_cookie(regular_user, db_session)
     response = client.get("/auth/me", cookies=cookies)
     assert response.status_code == 200
-    client.patch(f"/admin/users/{regular_user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": False}, cookies=_auth_cookie(admin_user, db_session))
     response = client.get("/auth/me", cookies=cookies)
     assert response.status_code == 401
 
@@ -181,8 +181,125 @@ def test_non_admin_cannot_access_admin_routes(client, db_session, regular_user):
 def test_full_approval_workflow(client, db_session, admin_user):
     client.post("/auth/register", json={"email": "new@test.com", "full_name": "New User", "password": "password123"})
     new_user = db_session.query(User).filter(User.email == "new@test.com").first()
-    client.patch(f"/admin/users/{new_user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    client.patch(f"/admin/users/{new_user.id}/status", json={"is_active": False}, cookies=_auth_cookie(admin_user, db_session))
     assert client.post("/auth/login", json={"email": "new@test.com", "password": "password123"}).status_code == 401
-    client.patch(f"/admin/users/{new_user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    client.patch(f"/admin/users/{new_user.id}/status", json={"is_active": True}, cookies=_auth_cookie(admin_user, db_session))
     response = client.post("/auth/login", json={"email": "new@test.com", "password": "password123"})
     assert response.status_code == 200
+
+
+def _make_user(db_session, email, role=UserRole.user, is_active=True, full_name="Someone"):
+    user = User(email=email, full_name=full_name, hashed_password=hash_password("pass"), role=role, is_active=is_active)
+    db_session.add(user)
+    db_session.commit()
+    return user
+
+
+def test_status_update_is_idempotent(client, db_session, admin_user, regular_user):
+    cookies = _auth_cookie(admin_user, db_session)
+    for _ in range(2):
+        response = client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": False}, cookies=cookies)
+        assert response.status_code == 200
+        assert response.json()["is_active"] is False
+    db_session.refresh(regular_user)
+    assert regular_user.is_active is False
+
+
+def test_status_update_requires_explicit_payload(client, db_session, admin_user, regular_user):
+    response = client.patch(f"/admin/users/{regular_user.id}/status", cookies=_auth_cookie(admin_user, db_session))
+    assert response.status_code == 422
+
+
+def test_deactivation_revokes_session_so_reactivation_does_not_revive_it(client, db_session, admin_user, regular_user):
+    user_cookies = _auth_cookie(regular_user, db_session)
+    admin_cookies = _auth_cookie(admin_user, db_session)
+
+    client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": False}, cookies=admin_cookies)
+    db_session.refresh(regular_user)
+    assert regular_user.current_session_id is None
+
+    client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": True}, cookies=admin_cookies)
+    assert client.get("/auth/me", cookies=user_cookies).status_code == 401
+
+
+def test_demoting_admin_revokes_their_session(client, db_session, admin_user):
+    other_admin = _make_user(db_session, "admin2@test.com", role=UserRole.admin)
+    other_cookies = _auth_cookie(other_admin, db_session)
+
+    response = client.patch(
+        f"/admin/users/{other_admin.id}/role",
+        json={"role": "user"},
+        cookies=_auth_cookie(admin_user, db_session),
+    )
+    assert response.status_code == 200
+    assert client.get("/auth/me", cookies=other_cookies).status_code == 401
+
+
+def test_approving_user_keeps_their_session(client, db_session, admin_user, regular_user):
+    user_cookies = _auth_cookie(regular_user, db_session)
+
+    response = client.patch(
+        f"/admin/users/{regular_user.id}/role",
+        json={"role": "aspirant"},
+        cookies=_auth_cookie(admin_user, db_session),
+    )
+    assert response.status_code == 200
+    assert client.get("/auth/me", cookies=user_cookies).status_code == 200
+
+
+def test_list_is_fresh_immediately_after_role_and_status_changes(client, db_session, admin_user, regular_user):
+    cookies = _auth_cookie(admin_user, db_session)
+
+    def listed():
+        items = client.get("/admin/users?limit=10", cookies=cookies).json()["items"]
+        return next(item for item in items if item["id"] == regular_user.id)
+
+    assert listed()["role"] == "user"  # populates the cache
+
+    client.patch(f"/admin/users/{regular_user.id}/role", json={"role": "aspirant"}, cookies=cookies)
+    assert listed()["role"] == "aspirant"
+
+    client.patch(f"/admin/users/{regular_user.id}/status", json={"is_active": False}, cookies=cookies)
+    assert listed()["is_active"] is False
+
+
+def test_user_search_treats_like_wildcards_literally(client, db_session, admin_user):
+    _make_user(db_session, "a_b@example.com", full_name="Underscore")
+    _make_user(db_session, "axb@example.com", full_name="Plain")
+    cookies = _auth_cookie(admin_user, db_session)
+
+    underscore = client.get("/admin/users", params={"q": "a_b"}, cookies=cookies).json()
+    assert [item["email"] for item in underscore["items"]] == ["a_b@example.com"]
+
+    percent = client.get("/admin/users", params={"q": "%"}, cookies=cookies).json()
+    assert percent["total"] == 0
+
+
+def test_user_list_counts_in_single_pass(client, db_session, admin_user):
+    _make_user(db_session, "pending@example.com", role=UserRole.user)
+    _make_user(db_session, "disabled@example.com", role=UserRole.user, is_active=False)
+    _make_user(db_session, "asp1@example.com", role=UserRole.aspirant)
+    _make_user(db_session, "asp2@example.com", role=UserRole.aspirant)
+
+    body = client.get("/admin/users", cookies=_auth_cookie(admin_user, db_session)).json()
+    assert body["total"] == 5
+    assert body["pending_count"] == 1
+    assert body["aspirants_count"] == 2
+
+
+def test_user_list_page_size_is_capped(client, db_session, admin_user):
+    cookies = _auth_cookie(admin_user, db_session)
+    assert client.get("/admin/users?limit=100", cookies=cookies).status_code == 200
+    assert client.get("/admin/users?limit=101", cookies=cookies).status_code == 422
+
+
+def test_admin_user_routes_declare_response_models():
+    paths = fastapi_app.openapi()["paths"]
+    for path, method in [
+        ("/admin/users", "get"),
+        ("/admin/users/{user_id}/role", "patch"),
+        ("/admin/users/{user_id}/status", "patch"),
+        ("/admin/users/{user_id}/password-reset", "post"),
+    ]:
+        schema = paths[path][method]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert "$ref" in schema, f"{method.upper()} {path} has no response model"

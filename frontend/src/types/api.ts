@@ -6,8 +6,7 @@ export type ApiJson = Record<string, unknown>
 export type ApiId = number
 
 export type TestStatus = components['schemas']['TestStatus']
-// TODO(response_model): backend UserRole enum is defined in app/models/models.py.
-export type AdminRole = 'admin' | 'aspirant' | 'user'
+export type AdminRole = components['schemas']['UserRole']
 
 export type TestCatalogItem = components['schemas']['CatalogResponse']
 
@@ -28,34 +27,11 @@ export type TestDetail = components['schemas']['DetailResponse'] & {
   is_published?: boolean
 }
 
-// TODO(response_model): fields consumed by admin user management.
-export interface AdminUser {
-  id: number
-  email: string
-  full_name: string
-  role: AdminRole
-  is_active: boolean
-  created_at: string
-}
-
-export interface AdminUsersResponse {
-  items: AdminUser[]
-  total: number
-  pending_count: number
-  aspirants_count: number
-  has_more: boolean
-  next_cursor: string | null
-}
-
-// TODO(response_model): fields consumed by admin password reset.
-export interface PasswordResetResponse {
-  user_id: number
-  email: string
-  full_name: string
-  reset_url: string
-  is_local_url: boolean
-  expires_at: string
-}
+export type AdminUser = components['schemas']['AdminUserOut']
+export type AdminUsersResponse = components['schemas']['AdminUsersPage']
+export type AdminRoleUpdateResponse = components['schemas']['RoleUpdateOut']
+export type AdminStatusUpdateResponse = components['schemas']['StatusUpdateOut']
+export type PasswordResetResponse = components['schemas']['PasswordResetOut']
 
 export type AdminTestListItem = components['schemas']['AdminTestOut']
 export type AdminTestCreateResponse = components['schemas']['AdminTestCreateOut']

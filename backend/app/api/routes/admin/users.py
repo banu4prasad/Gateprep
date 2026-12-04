@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_cache.decorator import cache
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
@@ -23,9 +23,22 @@ from .helpers import (
     _password_reset_url,
     _utcnow,
 )
-from .schemas import RoleUpdate
+from .schemas import (
+    AdminUsersPage,
+    PasswordResetOut,
+    RoleUpdate,
+    RoleUpdateOut,
+    StatusUpdate,
+    StatusUpdateOut,
+)
 
 router = APIRouter()
+
+MAX_USERS_PAGE_SIZE = 100
+
+def _escape_like(value: str) -> str:
+    """Escape LIKE wildcards so user input is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 def _build_users_filter_query(
     db: Session, search: str, role: Optional[UserRole], is_active: Optional[bool]
@@ -33,9 +46,12 @@ def _build_users_filter_query(
     """Build the base query for filtering users by search term and role."""
     query = db.query(User)
     if search:
-        pattern = f"%{search}%"
+        pattern = f"%{_escape_like(search)}%"
         query = query.filter(
-            or_(User.full_name.ilike(pattern), User.email.ilike(pattern))
+            or_(
+                User.full_name.ilike(pattern, escape="\\"),
+                User.email.ilike(pattern, escape="\\"),
+            )
         )
     if role is not None:
         query = query.filter(User.role == role)
@@ -51,21 +67,18 @@ def _get_user_counts(
     is_active: Optional[bool],
 ) -> tuple[int, int, int]:
     """Calculate total matching users, along with global role counts."""
-    role_counts_raw = db.query(User.role, func.count(User.id)).group_by(User.role).all()
-    role_counts = {r: c for r, c in role_counts_raw}
-
-    aspirants_count = role_counts.get(UserRole.aspirant, 0)
-    pending_count = (
-        db.query(func.count(User.id))
-        .filter(User.role == UserRole.user, User.is_active.is_(True))
-        .scalar()
-        or 0
-    )
+    overall_total, aspirants_count, pending_count = db.query(
+        func.count(User.id),
+        func.count(case((User.role == UserRole.aspirant, 1))),
+        func.count(
+            case((and_(User.role == UserRole.user, User.is_active.is_(True)), 1))
+        ),
+    ).one()
 
     if search or role is not None or is_active is not None:
         total = query.count()
     else:
-        total = sum(role_counts.values())
+        total = overall_total
 
     return total, aspirants_count, pending_count
 
@@ -105,14 +118,14 @@ def _format_user_items(users: list[User]) -> list[dict]:
         for u in users
     ]
 
-@router.get("/users")
+@router.get("/users", response_model=AdminUsersPage)
 @cache(
     expire=ADMIN_USERS_CACHE_SECONDS,
     namespace=ADMIN_USERS_CACHE_NAMESPACE,
     key_builder=admin_users_cache_key_builder,
 )
 def list_users(
-    limit: int = Query(50, ge=1, le=1000),
+    limit: int = Query(50, ge=1, le=MAX_USERS_PAGE_SIZE),
     cursor: str | None = Query(None, max_length=128),
     q: str = Query("", max_length=255),
     role: Optional[UserRole] = Query(None),
@@ -138,11 +151,10 @@ def list_users(
         "has_more": has_more,
     }
 
-@router.patch("/users/{user_id}/role")
+@router.patch("/users/{user_id}/role", response_model=RoleUpdateOut)
 def update_role(
     user_id: int,
     payload: RoleUpdate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current=Depends(require_admin),
 ):
@@ -151,10 +163,14 @@ def update_role(
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current.id:
         raise HTTPException(status_code=400, detail="Cannot change your own role")
+    old_role = user.role
     user.role = UserRole(payload.role)
+    if old_role == UserRole.admin and user.role != UserRole.admin:
+        # Demoted admins must sign in again instead of riding an admin-era session.
+        user.current_session_id = None
     db.commit()
     db.refresh(user)
-    clear_admin_users_cache(background_tasks)
+    clear_admin_users_cache()
     return {
         "id": user.id,
         "role": user.role,
@@ -162,10 +178,10 @@ def update_role(
         "full_name": user.full_name,
     }
 
-@router.patch("/users/{user_id}/status")
-def toggle_status(
+@router.patch("/users/{user_id}/status", response_model=StatusUpdateOut)
+def update_status(
     user_id: int,
-    background_tasks: BackgroundTasks,
+    payload: StatusUpdate,
     db: Session = Depends(get_db),
     current=Depends(require_admin),
 ):
@@ -174,9 +190,12 @@ def toggle_status(
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current.id:
         raise HTTPException(status_code=400, detail="Cannot change your own status")
-    user.is_active = not user.is_active
+    user.is_active = payload.is_active
+    if not user.is_active:
+        # Without this, reactivating the user would revive their old cookies.
+        user.current_session_id = None
     db.commit()
-    clear_admin_users_cache(background_tasks)
+    clear_admin_users_cache()
     return {
         "message": f"User {'activated' if user.is_active else 'deactivated'}",
         "is_active": user.is_active,
@@ -211,7 +230,7 @@ def _create_reset_token(
     )
     return token, expires_at
 
-@router.post("/users/{user_id}/password-reset")
+@router.post("/users/{user_id}/password-reset", response_model=PasswordResetOut)
 def create_password_reset_link(
     user_id: int, db: Session = Depends(get_db), current=Depends(require_admin)
 ):

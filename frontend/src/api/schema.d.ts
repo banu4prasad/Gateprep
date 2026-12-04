@@ -196,8 +196,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Toggle Status */
-        patch: operations["toggle_status_admin_users__user_id__status_patch"];
+        /** Update Status */
+        patch: operations["update_status_admin_users__user_id__status_patch"];
         trace?: never;
     };
     "/auth/login": {
@@ -747,6 +747,42 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** AdminUserOut */
+        AdminUserOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /** Google Id */
+            google_id: boolean;
+            /** Id */
+            id: number;
+            /** Is Active */
+            is_active: boolean;
+            role: components["schemas"]["UserRole"];
+        };
+        /** AdminUsersPage */
+        AdminUsersPage: {
+            /** Aspirants Count */
+            aspirants_count: number;
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["AdminUserOut"][];
+            /** Limit */
+            limit: number;
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Pending Count */
+            pending_count: number;
+            /** Total */
+            total: number;
+        };
         /** AnswerSubmit */
         AnswerSubmit: {
             /** Question Id */
@@ -1049,6 +1085,24 @@ export interface components {
             /** Total Marks */
             total_marks: number | null;
         };
+        /** PasswordResetOut */
+        PasswordResetOut: {
+            /** Email */
+            email: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Full Name */
+            full_name: string;
+            /** Is Local Url */
+            is_local_url: boolean;
+            /** Reset Url */
+            reset_url: string;
+            /** User Id */
+            user_id: number;
+        };
         /** PersistedResultResponse */
         PersistedResultResponse: {
             /** Answers */
@@ -1333,12 +1387,34 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** RoleUpdateOut */
+        RoleUpdateOut: {
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /** Id */
+            id: number;
+            role: components["schemas"]["UserRole"];
+        };
         /** SeriesCreate */
         SeriesCreate: {
             /** Description */
             description?: string | null;
             /** Title */
             title: string;
+        };
+        /** StatusUpdate */
+        StatusUpdate: {
+            /** Is Active */
+            is_active: boolean;
+        };
+        /** StatusUpdateOut */
+        StatusUpdateOut: {
+            /** Is Active */
+            is_active: boolean;
+            /** Message */
+            message: string;
         };
         /** TestCreate */
         TestCreate: {
@@ -1885,7 +1961,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminUsersPage"];
                 };
             };
             /** @description Validation Error */
@@ -1916,7 +1992,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PasswordResetOut"];
                 };
             };
             /** @description Validation Error */
@@ -1951,7 +2027,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RoleUpdateOut"];
                 };
             };
             /** @description Validation Error */
@@ -1965,7 +2041,7 @@ export interface operations {
             };
         };
     };
-    toggle_status_admin_users__user_id__status_patch: {
+    update_status_admin_users__user_id__status_patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -1974,7 +2050,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1982,7 +2062,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StatusUpdateOut"];
                 };
             };
             /** @description Validation Error */

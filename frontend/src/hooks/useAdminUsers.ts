@@ -91,6 +91,7 @@ export default function useAdminUsers(): AdminUsersResult {
             total: 0,
             pending_count: 0,
             aspirants_count: 0,
+            limit,
             has_more: false,
             next_cursor: null,
           }
@@ -121,6 +122,11 @@ export default function useAdminUsers(): AdminUsersResult {
   }, [usersById, mutate])
 
   const toggleStatus = useCallback(async (userId: number) => {
+    const current = usersById.get(userId)
+    if (!current) return
+    // Send the target state, not a flip: retries and concurrent admins stay idempotent.
+    const nextActive = !current.is_active
+
     setUpdating(u => ({ ...u, [userId]: true }))
     try {
       const optimisticData = (previous: AdminUsersResponse | undefined): AdminUsersResponse => {
@@ -130,18 +136,19 @@ export default function useAdminUsers(): AdminUsersResult {
             total: 0,
             pending_count: 0,
             aspirants_count: 0,
+            limit,
             has_more: false,
             next_cursor: null,
           }
         }
         return {
           ...previous,
-          items: previous.items.map(u => (u.id === userId ? { ...u, is_active: !u.is_active } : u)),
+          items: previous.items.map(u => (u.id === userId ? { ...u, is_active: nextActive } : u)),
         }
       }
 
       await mutate(
-        adminAPI.toggleStatus(userId).then(() => undefined),
+        adminAPI.setStatus(userId, nextActive).then(() => undefined),
         {
           optimisticData,
           populateCache: false,
@@ -155,7 +162,7 @@ export default function useAdminUsers(): AdminUsersResult {
     } finally {
       setUpdating(u => ({ ...u, [userId]: false }))
     }
-  }, [mutate])
+  }, [usersById, mutate])
 
   const createResetLink = useCallback(async (userId: number) => {
     const key = `reset-${userId}`
