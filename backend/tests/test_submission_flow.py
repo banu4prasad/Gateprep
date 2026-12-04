@@ -334,10 +334,18 @@ def test_start_replaces_expired_in_progress_attempt(
     )
 
     assert response.status_code == 200
-    assert response.json()["status"] == "in_progress"
-    assert response.json()["answers"] == []
+    body = response.json()
+    assert body["id"] != old_attempt_id
+    assert body["status"] == "in_progress"
+    assert body["answers"] == []
+    assert body["attempt_number"] == 2
+    db_session.expire_all()
+    finalized = db_session.get(TestAttempt, old_attempt_id)
+    assert finalized is not None
+    assert finalized.status == TestStatus.submitted
+    assert finalized.score == 1.0
     assert (
-        db_session.query(UserAnswer).filter_by(attempt_id=old_attempt_id).count() == 0
+        db_session.query(UserAnswer).filter_by(attempt_id=old_attempt_id).count() == 4
     )
 
 

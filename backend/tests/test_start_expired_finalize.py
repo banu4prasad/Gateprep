@@ -306,10 +306,6 @@ def test_start_resumes_non_expired_attempt_within_grace_period(
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C3 will grade and persist expired first attempts with saved non-blank answers during start_test",
-)
 def test_start_finalizes_expired_first_attempt_with_saved_answers(
     client, db_session, test_data
 ):
@@ -376,10 +372,6 @@ def test_start_finalizes_expired_first_attempt_with_saved_answers(
     assert entries[0]["score"] == 1.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C3 will return a practice attempt (attempt_number=2) after finalizing an expired first attempt",
-)
 def test_start_new_attempt_after_finalize_is_practice_with_attempt_number_2(
     client, db_session, test_data
 ):
@@ -444,10 +436,6 @@ def test_start_new_attempt_after_finalize_is_practice_with_attempt_number_2(
     assert counter.count == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C3 sequential start_test after finalize resumes the new attempt instead of creating a third",
-)
 def test_start_twice_after_finalize_resumes_same_practice_attempt(
     client, db_session, test_data
 ):
