@@ -3,7 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -11,10 +11,13 @@ from fastapi_cache import FastAPICache
 from fastapi_cache.backends.inmemory import InMemoryBackend
 from fastapi_cache.backends.redis import RedisBackend
 from redis import asyncio as aioredis
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.api.routes import admin, auth, bookmarks, tests, series
 from app.core.config import _is_local_origin, settings
 from app.core.csrf import CSRFHeaderMiddleware
+from app.core.database import get_db
 from app.core.limiter import limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -121,5 +124,23 @@ def root():
 @app.get("/health")
 def health():
     return {"status": "ok", "version": "2.0.0"}
+
+
+# Readiness probe for manual diagnostics and benchmarking only; never wire
+# automated healthchecks or uptime pingers here (/health stays DB-free).
+@app.get("/ready", include_in_schema=False)
+@limiter.limit("30/minute")
+def ready(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning("Readiness check failed: %s", type(exc).__name__)
+        response.status_code = 503
+        return {"status": "unavailable"}
+    return {"status": "ready"}
 
 

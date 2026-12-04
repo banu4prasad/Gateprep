@@ -9,6 +9,7 @@ import logging
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastapi_cache import FastAPICache
 from fastapi_cache.backends.inmemory import InMemoryBackend
@@ -19,6 +20,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.main as main_module
 from app.core.database import Base, get_db
+from app.core.limiter import limiter
 
 
 class _FakeRedisClient:
@@ -282,10 +284,6 @@ def test_lifespan_chained_redis_connection_error_never_contains_credentials(monk
         FastAPICache.reset()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C3 will add GET /ready with include_in_schema=False",
-)
 def test_ready_endpoint_reports_healthy_db():
     engine = create_engine(
         "sqlite:///:memory:",
@@ -295,15 +293,100 @@ def test_ready_endpoint_reports_healthy_db():
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
     main_module.app.dependency_overrides[get_db] = lambda: session
+    queries: list[str] = []
+
+    def before_cursor_execute(_conn, _cursor, statement, _params, _ctx, _many):
+        queries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
     try:
         with TestClient(main_module.app, base_url="https://testserver") as client:
+            queries.clear()
             response = client.get("/ready")
         assert response.status_code == 200
         assert response.json() == {"status": "ready"}
+        assert any("SELECT 1" in query.upper() for query in queries)
     finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
         main_module.app.dependency_overrides.clear()
         session.close()
         engine.dispose()
+
+
+def test_ready_returns_503_and_logs_class_name_only_when_db_fails(caplog):
+    class _FailingSession:
+        def execute(self, *_args, **_kwargs):
+            raise RuntimeError(
+                "postgresql+psycopg2://postgres:SUPER_SECRET_DB_PASS@db.example.com:6543/postgres"
+            )
+
+    main_module.app.dependency_overrides[get_db] = lambda: _FailingSession()
+    try:
+        with TestClient(main_module.app, base_url="https://testserver") as client:
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger="app.main"):
+                response = client.get("/ready")
+        assert response.status_code == 503
+        assert response.json() == {"status": "unavailable"}
+        assert "SUPER_SECRET_DB_PASS" not in response.text
+        assert "db.example.com" not in response.text
+        assert "RuntimeError" not in response.text
+        warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "RuntimeError" in warnings[0]
+        assert "SUPER_SECRET_DB_PASS" not in warnings[0]
+        assert "db.example.com" not in warnings[0]
+    finally:
+        main_module.app.dependency_overrides.clear()
+
+
+def test_ready_is_rate_limited_to_30_per_minute(monkeypatch):
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    main_module.app.dependency_overrides[get_db] = lambda: session
+    monkeypatch.setattr(limiter, "enabled", True)
+    limiter.reset()
+    try:
+        with TestClient(main_module.app, base_url="https://testserver") as client:
+            for idx in range(30):
+                resp = client.get("/ready")
+                assert resp.status_code == 200, f"request {idx + 1} failed unexpectedly"
+            throttled = client.get("/ready")
+            assert throttled.status_code == 429
+    finally:
+        limiter.reset()
+        main_module.app.dependency_overrides.clear()
+        session.close()
+        engine.dispose()
+
+
+def test_ready_excluded_from_openapi_schema_paths():
+    route_paths = {getattr(route, "path", None) for route in main_module.app.routes}
+    assert "/ready" in route_paths
+    app_paths = set(main_module.app.openapi()["paths"].keys())
+    assert "/ready" not in app_paths
+    assert "/health" in app_paths
+
+    mini = FastAPI()
+
+    @mini.get("/health")
+    def mini_health():
+        return {"status": "ok"}
+
+    before_paths = set(mini.openapi()["paths"].keys())
+    mini.openapi_schema = None
+
+    @mini.get("/ready", include_in_schema=False)
+    def mini_ready():
+        return {"status": "ready"}
+
+    after_paths = set(mini.openapi()["paths"].keys())
+    assert before_paths == after_paths == {"/health"}
 
 
 @pytest.mark.xfail(
