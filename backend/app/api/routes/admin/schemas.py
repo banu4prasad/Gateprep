@@ -7,11 +7,50 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from app.models.models import QuestionType
+from app.models.models import QuestionType, UserRole
 from app.services.answer_utils import normalize_question_type, validate_answer_for_type
 
 class RoleUpdate(BaseModel):
     role: str
+
+class StatusUpdate(BaseModel):
+    is_active: bool
+
+class AdminUserOut(BaseModel):
+    id: int
+    email: str
+    full_name: str
+    role: UserRole
+    is_active: bool
+    google_id: bool
+    created_at: datetime
+
+class AdminUsersPage(BaseModel):
+    items: List[AdminUserOut]
+    total: int
+    aspirants_count: int
+    pending_count: int
+    limit: int
+    next_cursor: Optional[str]
+    has_more: bool
+
+class RoleUpdateOut(BaseModel):
+    id: int
+    role: UserRole
+    email: str
+    full_name: str
+
+class StatusUpdateOut(BaseModel):
+    message: str
+    is_active: bool
+
+class PasswordResetOut(BaseModel):
+    user_id: int
+    email: str
+    full_name: str
+    reset_url: str
+    is_local_url: bool
+    expires_at: datetime
 
 class TestCreate(BaseModel):
     title: str = Field(...)

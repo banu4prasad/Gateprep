@@ -37,8 +37,9 @@ import type {
   AttemptStart,
   ViolationUpdateResponse,
   AdminUsersResponse,
-  AdminUser,
   AdminRole,
+  AdminRoleUpdateResponse,
+  AdminStatusUpdateResponse,
   PasswordResetResponse,
   BookmarkIdsResponse,
   BookmarkToggleResponse,
@@ -59,8 +60,8 @@ export const authAPI = {
 // ── Admin ─────────────────────────────────────────────────────────
 export const adminAPI = {
   getUsers:         (): Promise<ApiResponse<AdminUsersResponse>>              => api.get('/admin/users'),
-  updateRole:       (id: string | number, role: AdminRole): Promise<ApiResponse<AdminUser>>      => api.patch(`/admin/users/${id}/role`, { role }),
-  toggleStatus:     (id: string | number): Promise<ApiResponse<AdminUser>>            => api.patch(`/admin/users/${id}/status`),
+  updateRole:       (id: string | number, role: AdminRole): Promise<ApiResponse<AdminRoleUpdateResponse>>      => api.patch(`/admin/users/${id}/role`, { role }),
+  setStatus:        (id: string | number, isActive: boolean): Promise<ApiResponse<AdminStatusUpdateResponse>> => api.patch(`/admin/users/${id}/status`, { is_active: isActive }),
   createPasswordReset: (id: string | number): Promise<ApiResponse<PasswordResetResponse>>         => api.post(`/admin/users/${id}/password-reset`),
   getTests:         (): Promise<ApiResponse<AdminTestListItem[]>>          => api.get('/admin/tests'),
   getTest:           (id: string | number): Promise<ApiResponse<TestDetail>>           => api.get(`/admin/tests/${id}`),

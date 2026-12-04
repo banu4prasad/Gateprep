@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import anyio.from_thread
 from fastapi import BackgroundTasks, Request
 from fastapi_cache import FastAPICache
 
@@ -29,8 +30,29 @@ def admin_users_cache_key_builder(
     query_hash = hashlib.sha256(repr(query_items).encode()).hexdigest()
     return f"{namespace}:{func.__module__}:{func.__name__}:{query_hash}"
 
-def clear_admin_users_cache(background_tasks: BackgroundTasks) -> None:
-    background_tasks.add_task(FastAPICache.clear, namespace=ADMIN_USERS_CACHE_NAMESPACE)
+async def _clear_admin_users_namespace() -> None:
+    await FastAPICache.clear(namespace=ADMIN_USERS_CACHE_NAMESPACE)
+
+
+def clear_admin_users_cache() -> None:
+    """Drop cached admin user lists before the calling route returns.
+
+    Must be called from a sync route handler (it runs in AnyIO's worker
+    thread) after the write has committed. Clearing inline, not in a
+    background task, means a client that refetches the list on 200 OK can
+    never be served the pre-write cache entry.
+
+    A cache failure (e.g. a Redis blip) must not turn an already-committed
+    write into an error; entries then expire via the TTL.
+    """
+    try:
+        anyio.from_thread.run(_clear_admin_users_namespace)
+    except Exception:
+        logger.warning(
+            "Could not invalidate admin users cache; entries expire within %ss",
+            ADMIN_USERS_CACHE_SECONDS,
+            exc_info=True,
+        )
 
 
 CATALOG_CACHE_NAMESPACE = "catalog"
