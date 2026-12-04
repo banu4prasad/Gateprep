@@ -899,7 +899,7 @@ export interface components {
             /** Submitted At */
             submitted_at: string | null;
             /** Tab Violations */
-            tab_violations: number;
+            tab_violations: number | null;
             /** Total Marks */
             total_marks: number | null;
             /** User Id */

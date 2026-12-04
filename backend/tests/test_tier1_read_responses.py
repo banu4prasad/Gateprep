@@ -321,7 +321,7 @@ def test_history_and_leaderboard_preserve_null_score_and_total(read_setup):
         "leaderboard": [{
             "rank": 1, "user_id": owner.id, "full_name": "Tier One Owner",
             "score": None, "total_marks": None, "percentage": 0,
-            "submitted_at": None, "tab_violations": 0, "is_current_user": False,
+            "submitted_at": None, "tab_violations": None, "is_current_user": False,
         }],
     }
     _assert_json(client.get("/tests/my/history", cookies=_cookies(owner, session)), history, set())
@@ -353,7 +353,7 @@ def test_leaderboard_pagination_reports_current_user_outside_page(read_setup):
         "leaderboard": [{
             "rank": 1, "user_id": other.id, "full_name": "Tier One Other",
             "score": 2.0, "total_marks": 2.0, "percentage": 100.0,
-            "submitted_at": FIXED_SUBMIT.isoformat(), "tab_violations": 0,
+            "submitted_at": FIXED_SUBMIT.isoformat(), "tab_violations": None,
             "is_current_user": False,
         }],
     }

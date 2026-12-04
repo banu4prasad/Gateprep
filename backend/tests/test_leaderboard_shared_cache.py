@@ -272,7 +272,15 @@ def test_leaderboard_golden_full_responses_across_viewers_and_pages(lb_env):
     miss_u2 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u2)
     _assert_exact_json(
         miss_u2,
-        _expected_payload(test_id, users, viewer=users[1], current_user_rank=2, limit=4, offset=0),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=users[1],
+            current_user_rank=2,
+            limit=4,
+            offset=0,
+            mask_peers=True,
+        ),
     )
 
     # 2. Second identical call for u2 (HIT; SQLite adds +00:00 via JsonCoder/pendulum)
@@ -286,58 +294,118 @@ def test_leaderboard_golden_full_responses_across_viewers_and_pages(lb_env):
             current_user_rank=2,
             limit=4,
             offset=0,
+            mask_peers=True,
             utc_suffix_on_hit=True,
         ),
     )
 
-    # 3. Different user on the same page (u3, rank 3)
+    # 3. Different user on the same page (u3, rank 3) -> shared cache HIT
     same_page_u3 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u3)
     _assert_exact_json(
         same_page_u3,
-        _expected_payload(test_id, users, viewer=users[2], current_user_rank=3, limit=4, offset=0),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=users[2],
+            current_user_rank=3,
+            limit=4,
+            offset=0,
+            mask_peers=True,
+            utc_suffix_on_hit=True,
+        ),
     )
 
-    # 4. Off-page participant viewing page 1 (u5, rank 5)
+    # 4. Off-page participant viewing page 1 (u5, rank 5) -> shared cache HIT
     off_page_u5 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u5)
     _assert_exact_json(
         off_page_u5,
-        _expected_payload(test_id, users, viewer=users[4], current_user_rank=5, limit=4, offset=0),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=users[4],
+            current_user_rank=5,
+            limit=4,
+            offset=0,
+            mask_peers=True,
+            utc_suffix_on_hit=True,
+        ),
     )
 
-    # 5. Non-participant viewing page 1 (u7, rank None)
+    # 5. Non-participant viewing page 1 (u7, rank None) -> shared cache HIT
     non_part_u7 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u7)
     _assert_exact_json(
         non_part_u7,
         _expected_payload(
-            test_id, users, viewer=users[6], current_user_rank=None, limit=4, offset=0
+            test_id,
+            users,
+            viewer=users[6],
+            current_user_rank=None,
+            limit=4,
+            offset=0,
+            mask_peers=True,
+            utc_suffix_on_hit=True,
         ),
     )
 
-    # 6. Admin viewer viewing page 1 (rank None, sees all tab_violations)
+    # 6. Admin viewer viewing page 1 (rank None, sees all tab_violations) -> shared cache HIT
     admin_p1 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_admin)
     _assert_exact_json(
         admin_p1,
-        _expected_payload(test_id, users, viewer=admin, current_user_rank=None, limit=4, offset=0),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=admin,
+            current_user_rank=None,
+            limit=4,
+            offset=0,
+            mask_peers=True,
+            utc_suffix_on_hit=True,
+        ),
     )
 
-    # 7. Page 2 (limit=4, offset=4) viewed by u5 (on page 2) and u1 (off page 2)
+    # 7. Page 2 (limit=4, offset=4): MISS by u5 (on page 2), then HIT by u1 (off page 2)
     c_u1 = _cookies(users[0], session)
     p2_u5 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=4", cookies=c_u5)
     _assert_exact_json(
         p2_u5,
-        _expected_payload(test_id, users, viewer=users[4], current_user_rank=5, limit=4, offset=4),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=users[4],
+            current_user_rank=5,
+            limit=4,
+            offset=4,
+            mask_peers=True,
+        ),
     )
     p2_u1 = client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=4", cookies=c_u1)
     _assert_exact_json(
         p2_u1,
-        _expected_payload(test_id, users, viewer=users[0], current_user_rank=1, limit=4, offset=4),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=users[0],
+            current_user_rank=1,
+            limit=4,
+            offset=4,
+            mask_peers=True,
+            utc_suffix_on_hit=True,
+        ),
     )
 
-    # 8. Custom limit+offset window (limit=2, offset=1) covering tied rows 2 and 3
+    # 8. Custom limit+offset window (limit=2, offset=1) covering tied rows 2 and 3 (MISS)
     window_u3 = client.get(f"/tests/{test_id}/leaderboard?limit=2&offset=1", cookies=c_u3)
     _assert_exact_json(
         window_u3,
-        _expected_payload(test_id, users, viewer=users[2], current_user_rank=3, limit=2, offset=1),
+        _expected_payload(
+            test_id,
+            users,
+            viewer=users[2],
+            current_user_rank=3,
+            limit=2,
+            offset=1,
+            mask_peers=True,
+        ),
     )
 
 
@@ -394,41 +462,44 @@ def test_leaderboard_query_counts_per_path(lb_env):
 
     event.listen(engine, "before_cursor_execute", before_cursor_execute)
     try:
-        # 1. Cold cache miss (u2, on page): 1 auth + 5 endpoint queries = 6
+        # 1. Cold shared cache MISS (u2, on page): 1 auth + 3 shared helper queries (Test, total, page) = 4
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u2).status_code == 200
-        assert len(queries) == 6
+        assert len(queries) == 4
 
-        # 2. Repeat hit for same user (u2): 1 auth + 0 endpoint = 1
+        # 2. Repeat hit for same user on page (u2): 1 auth + 0 endpoint = 1
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u2).status_code == 200
         assert len(queries) == 1
 
-        # 3. Pre-C2 bug: u3 on the same page misses the per-user cache (6 queries)
+        # 3. Different user on the same page (u3): shared cache HIT + on-page rank (1 auth + 0 endpoint = 1)
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u3).status_code == 200
-        assert len(queries) == 6
+        assert len(queries) == 1
 
-        # 4. Off-page participant (u5): misses per-user cache (6 queries)
+        # 4. Off-page participant (u5): shared cache HIT + 2 per-request queries (attempt lookup + rank count) = 3
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u5).status_code == 200
-        assert len(queries) == 6
+        assert len(queries) == 3
 
-        # 5. Non-participant (u7): misses per-user cache, no rank count needed (5 queries)
+        # 5. Non-participant (u7): shared cache HIT + 1 per-request query (attempt lookup) = 2
         queries.clear()
         assert client.get(f"/tests/{test_id}/leaderboard?limit=4&offset=0", cookies=c_u7).status_code == 200
-        assert len(queries) == 5
+        assert len(queries) == 2
     finally:
         event.remove(engine, "before_cursor_execute", before_cursor_execute)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will switch to a single user-agnostic cached entry without per-request flags",
-)
 def test_leaderboard_uses_single_shared_cache_entry_without_per_user_flags(lb_env):
     client, _engine, session, admin, users, test = lb_env
     test_id = test.id
+    missing = client.get(
+        f"/tests/{test_id + 999}/leaderboard?limit=4&offset=0",
+        cookies=_cookies(users[0], session),
+    )
+    assert missing.status_code == 404
+    assert len(InMemoryBackend._store) == 0
+
     for viewer in (users[1], users[2], users[4], admin):
         resp = client.get(
             f"/tests/{test_id}/leaderboard?limit=4&offset=0",
@@ -447,10 +518,6 @@ def test_leaderboard_uses_single_shared_cache_entry_without_per_user_flags(lb_en
         assert "is_current_user" not in row
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will mask peer tab_violations to None for non-admin viewers",
-)
 def test_leaderboard_masks_peer_tab_violations_for_aspirants_only(lb_env):
     client, _engine, session, admin, users, test = lb_env
     test_id = test.id
@@ -470,10 +537,6 @@ def test_leaderboard_masks_peer_tab_violations_for_aspirants_only(lb_env):
     assert [row["tab_violations"] for row in body_admin["leaderboard"]] == [1, 2, 0, 4]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will return Cache-Control: private, max-age=60 without ETag or X-FastAPI-Cache",
-)
 def test_leaderboard_sets_private_cache_control_header(lb_env):
     client, _engine, session, _admin, users, test = lb_env
     test_id = test.id
