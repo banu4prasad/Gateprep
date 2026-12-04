@@ -619,7 +619,6 @@ def test_update_violations_validation_auth_empty_body_and_submitted(lifecycle_se
     assert _snapshot(session, attempt_id)["attempt"]["fullscreen_violations"] == 2
 
 
-@pytest.mark.xfail(strict=True, reason="ViolationUpdate currently lacks le=100 upper bound")
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -640,3 +639,47 @@ def test_update_violations_rejects_excessive_values(lifecycle_setup, field, valu
         cookies=cookies,
     )
     assert resp.status_code == 422
+
+
+def test_update_violations_racing_submit_does_not_modify_submitted_attempt(
+    lifecycle_setup, monkeypatch
+):
+    client, session, owner, _, _, test, _, _ = lifecycle_setup
+    cookies = _cookies(owner, session)
+    attempt_id = client.post(f"/tests/{test.id}/start", cookies=cookies).json()["id"]
+    assert (
+        client.patch(
+            f"/tests/{test.id}/attempt/{attempt_id}/violations",
+            json={"tab_violations": 1, "fullscreen_violations": 2},
+            cookies=cookies,
+        ).status_code
+        == 200
+    )
+
+    real_require = attempts_module._require_active_attempt
+
+    def _require_then_submit(db, user_id, target_test_id, target_attempt_id, **kwargs):
+        attempt = real_require(
+            db, user_id, target_test_id, target_attempt_id, **kwargs
+        )
+        # Simulate submit_test committing status=submitted before the atomic UPDATE runs.
+        db.query(TestAttempt).filter(TestAttempt.id == attempt.id).update(
+            {"status": TestStatus.submitted}, synchronize_session=False
+        )
+        db.commit()
+        return attempt
+
+    monkeypatch.setattr(attempts_module, "_require_active_attempt", _require_then_submit)
+
+    resp = client.patch(
+        f"/tests/{test.id}/attempt/{attempt_id}/violations",
+        json={"tab_violations": 3, "fullscreen_violations": 3},
+        cookies=cookies,
+    )
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": "Invalid attempt"}
+
+    snapshot = _snapshot(session, attempt_id)
+    assert snapshot["attempt"]["status"] == "submitted"
+    assert snapshot["attempt"]["tab_violations"] == 1
+    assert snapshot["attempt"]["fullscreen_violations"] == 2
