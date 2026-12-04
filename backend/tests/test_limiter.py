@@ -1,4 +1,5 @@
 import logging
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,17 @@ from app.core.config import settings
 from app.core.database import Base, get_db
 from app.core.limiter import get_rate_limit_key, get_real_client_ip, limiter
 from app.main import app as fastapi_app
+
+
+@pytest.fixture(autouse=True)
+def _reset_proxy_warning_throttle():
+    """Reset module-level warning throttle state between tests."""
+    reset = getattr(limiter_module, "_reset_warning_throttle_state", None)
+    if callable(reset):
+        reset()
+    yield
+    if callable(reset):
+        reset()
 
 
 def _make_request(
@@ -342,3 +354,125 @@ def test_login_rate_limit_blocks_ipv6_rotation_within_same_64(monkeypatch):
         limiter_module.limiter.reset()
         fastapi_app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_unset_secret_double_proxy_chain_uses_rightmost_egress_ip(monkeypatch):
+    monkeypatch.setattr(settings, "PROXY_SHARED_SECRET", "")
+    req = _make_request(
+        headers={
+            "x-real-ip": "203.0.113.10",
+            "x-forwarded-for": "203.0.113.10, 76.76.21.21",
+        },
+        client=("10.0.0.5", 12345),
+    )
+    assert get_real_client_ip(req) == "76.76.21.21"
+    assert get_rate_limit_key(req) == "76.76.21.21"
+
+
+def test_direct_hf_chain_uses_rightmost_entry(monkeypatch):
+    monkeypatch.setattr(settings, "PROXY_SHARED_SECRET", "")
+    req = _make_request(
+        headers={"x-forwarded-for": "198.51.100.1, 203.0.113.55"},
+        client=("10.0.0.5", 12345),
+    )
+    assert get_real_client_ip(req) == "203.0.113.55"
+    assert get_rate_limit_key(req) == "203.0.113.55"
+
+
+def test_characterization_trailing_invalid_xff_returns_raw_string_pre_fix():
+    req = _make_request(
+        headers={"x-forwarded-for": "203.0.113.10, not-an-ip"},
+        client=("192.0.2.50", 54321),
+    )
+    assert get_real_client_ip(req) == "not-an-ip"
+    assert get_rate_limit_key(req) == "not-an-ip"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will reject unparseable rightmost XFF entries instead of trusting them",
+)
+def test_invalid_rightmost_xff_ignored_and_falls_back_to_client_host():
+    req_with_valid_client = _make_request(
+        headers={"x-forwarded-for": "203.0.113.10, not-an-ip"},
+        client=("192.0.2.50", 54321),
+    )
+    assert get_real_client_ip(req_with_valid_client) == "192.0.2.50"
+    assert get_rate_limit_key(req_with_valid_client) == "192.0.2.50"
+
+    # Starlette TestClient defaults request.client.host to "testclient".
+    req_with_invalid_client = _make_request(
+        headers={"x-forwarded-for": "203.0.113.10, not-an-ip"},
+        client=("testclient", 50000),
+    )
+    assert get_real_client_ip(req_with_invalid_client) == "127.0.0.1"
+    assert get_rate_limit_key(req_with_invalid_client) == "127.0.0.1"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will validate request.client.host and fall back to 127.0.0.1 when invalid",
+)
+def test_invalid_client_host_without_xff_falls_back_to_loopback():
+    for bad_host in ("testclient", "not-an-ip"):
+        req = _make_request(headers={}, client=(bad_host, 50000))
+        assert get_real_client_ip(req) == "127.0.0.1"
+        assert get_rate_limit_key(req) == "127.0.0.1"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will normalize parsed IPv6 entries from x-forwarded-for",
+)
+def test_forwarded_header_normalizes_ipv6_entry():
+    req = _make_request(
+        headers={"x-forwarded-for": "198.51.100.1, 2001:0db8:0000::0001"},
+        client=("10.0.0.5", 12345),
+    )
+    assert get_real_client_ip(req) == "2001:db8::1"
+    assert get_rate_limit_key(req) == "2001:db8::/64"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will throttle repeated proxy-secret mismatch/unset warnings per 60s window",
+)
+@pytest.mark.parametrize(
+    ("configured_secret", "presented_secret"),
+    [
+        ("", "unexpected-secret-sent"),
+        ("configured-proxy-secret-32-chars!", "wrong-proxy-secret-sent"),
+    ],
+)
+def test_proxy_secret_warning_is_throttled_per_window(
+    monkeypatch, caplog, configured_secret, presented_secret
+):
+    now = 100.0
+    monkeypatch.setattr(settings, "PROXY_SHARED_SECRET", configured_secret)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    req = _make_request(
+        headers={
+            "x-proxy-secret": presented_secret,
+            "x-client-ip": "198.51.100.42",
+            "x-forwarded-for": "76.76.21.21",
+        },
+        client=("10.0.0.5", 12345),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="app.core.limiter"):
+        assert get_real_client_ip(req) == "76.76.21.21"
+        assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+        now = 159.0
+        assert get_real_client_ip(req) == "76.76.21.21"
+        assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+        now = 161.0
+        assert get_real_client_ip(req) == "76.76.21.21"
+        warnings = [r.message for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(warnings) == 2
+
+    for message in warnings:
+        assert presented_secret not in message
+        if configured_secret:
+            assert configured_secret not in message
