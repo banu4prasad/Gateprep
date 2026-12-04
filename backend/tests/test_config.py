@@ -96,10 +96,6 @@ def test_empty_or_long_proxy_shared_secret_logs_no_warning(caplog, proxy_secret)
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will emit a non-fatal startup warning when PROXY_SHARED_SECRET is under 32 chars",
-)
 def test_short_proxy_shared_secret_logs_startup_warning(caplog):
     short_secret = "short-proxy-secret"
     with caplog.at_level(logging.WARNING, logger="app.core.config"):

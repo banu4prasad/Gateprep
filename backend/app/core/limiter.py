@@ -1,6 +1,8 @@
 import hmac
 import ipaddress
 import logging
+import threading
+import time
 
 from slowapi import Limiter
 from starlette.requests import Request
@@ -8,6 +10,30 @@ from starlette.requests import Request
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+PROXY_WARNING_THROTTLE_SECONDS = 60.0
+_warning_last_logged: dict[str, float] = {}
+_warning_lock = threading.Lock()
+
+
+def _reset_warning_throttle_state() -> None:
+    """Clear per-reason warning timestamps (used by tests)."""
+    with _warning_lock:
+        _warning_last_logged.clear()
+
+
+def _log_throttled_proxy_warning(reason: str, message: str) -> None:
+    """Log a proxy configuration warning at most once per 60s per reason."""
+    with _warning_lock:
+        now = time.monotonic()
+        last_logged = _warning_last_logged.get(reason)
+        if (
+            last_logged is not None
+            and (now - last_logged) < PROXY_WARNING_THROTTLE_SECONDS
+        ):
+            return
+        _warning_last_logged[reason] = now
+    logger.warning(message)
 
 
 def _parse_ip(raw_ip: str | None) -> str | None:
@@ -39,21 +65,32 @@ def get_real_client_ip(request: Request) -> str:
             if proxied_ip:
                 return proxied_ip
         elif not proxy_secret:
-            logger.warning(
+            _log_throttled_proxy_warning(
+                "unset",
                 "Ignoring X-Client-IP: X-Proxy-Secret was sent, "
-                "but PROXY_SHARED_SECRET is not configured"
+                "but PROXY_SHARED_SECRET is not configured",
             )
         else:
-            logger.warning(
+            _log_throttled_proxy_warning(
+                "mismatch",
                 "Ignoring X-Client-IP: X-Proxy-Secret did not match "
-                "configured PROXY_SHARED_SECRET"
+                "configured PROXY_SHARED_SECRET",
             )
 
     forwarded = request.headers.get("x-forwarded-for") or ""
     parts = [part.strip() for part in forwarded.split(",") if part.strip()]
     if parts:
-        return parts[-1]
-    return request.client.host if request.client and request.client.host else "127.0.0.1"
+        # Only inspect the rightmost entry appended by HF's ingress proxy;
+        # earlier entries are client-controlled and must not be trusted.
+        rightmost_ip = _parse_ip(parts[-1])
+        if rightmost_ip:
+            return rightmost_ip
+
+    # With `uvicorn --forwarded-allow-ips *`, ProxyHeadersMiddleware sets
+    # request.client.host to the LEFTMOST X-Forwarded-For entry when present,
+    # so it is lower trust than the rightmost entry handled above.
+    client_host = request.client.host if request.client else None
+    return _parse_ip(client_host) or "127.0.0.1"
 
 
 def get_rate_limit_key(request: Request) -> str:

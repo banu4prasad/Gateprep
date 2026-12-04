@@ -157,6 +157,14 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be at least 32 characters.")
         return self
 
+    @model_validator(mode="after")
+    def _warn_short_proxy_shared_secret(self) -> "Settings":
+        if self.PROXY_SHARED_SECRET and len(self.PROXY_SHARED_SECRET) < 32:
+            logging.getLogger(__name__).warning(
+                "PROXY_SHARED_SECRET is shorter than 32 characters and should be rotated."
+            )
+        return self
+
     @property
     def cors_origins_list(self) -> List[str]:
         origins = [

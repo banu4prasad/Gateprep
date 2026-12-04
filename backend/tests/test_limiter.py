@@ -379,19 +379,6 @@ def test_direct_hf_chain_uses_rightmost_entry(monkeypatch):
     assert get_rate_limit_key(req) == "203.0.113.55"
 
 
-def test_characterization_trailing_invalid_xff_returns_raw_string_pre_fix():
-    req = _make_request(
-        headers={"x-forwarded-for": "203.0.113.10, not-an-ip"},
-        client=("192.0.2.50", 54321),
-    )
-    assert get_real_client_ip(req) == "not-an-ip"
-    assert get_rate_limit_key(req) == "not-an-ip"
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will reject unparseable rightmost XFF entries instead of trusting them",
-)
 def test_invalid_rightmost_xff_ignored_and_falls_back_to_client_host():
     req_with_valid_client = _make_request(
         headers={"x-forwarded-for": "203.0.113.10, not-an-ip"},
@@ -409,10 +396,6 @@ def test_invalid_rightmost_xff_ignored_and_falls_back_to_client_host():
     assert get_rate_limit_key(req_with_invalid_client) == "127.0.0.1"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will validate request.client.host and fall back to 127.0.0.1 when invalid",
-)
 def test_invalid_client_host_without_xff_falls_back_to_loopback():
     for bad_host in ("testclient", "not-an-ip"):
         req = _make_request(headers={}, client=(bad_host, 50000))
@@ -420,10 +403,6 @@ def test_invalid_client_host_without_xff_falls_back_to_loopback():
         assert get_rate_limit_key(req) == "127.0.0.1"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will normalize parsed IPv6 entries from x-forwarded-for",
-)
 def test_forwarded_header_normalizes_ipv6_entry():
     req = _make_request(
         headers={"x-forwarded-for": "198.51.100.1, 2001:0db8:0000::0001"},
@@ -433,10 +412,6 @@ def test_forwarded_header_normalizes_ipv6_entry():
     assert get_rate_limit_key(req) == "2001:db8::/64"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C2 will throttle repeated proxy-secret mismatch/unset warnings per 60s window",
-)
 @pytest.mark.parametrize(
     ("configured_secret", "presented_secret"),
     [
@@ -476,3 +451,29 @@ def test_proxy_secret_warning_is_throttled_per_window(
         assert presented_secret not in message
         if configured_secret:
             assert configured_secret not in message
+
+
+def test_proxy_secret_warning_throttle_tracks_reasons_independently(
+    monkeypatch, caplog
+):
+    now = 100.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+
+    with caplog.at_level(logging.WARNING, logger="app.core.limiter"):
+        monkeypatch.setattr(settings, "PROXY_SHARED_SECRET", "")
+        unset_req = _make_request(
+            headers={"x-proxy-secret": "unexpected-secret-sent", "x-forwarded-for": "76.76.21.21"}
+        )
+        assert get_real_client_ip(unset_req) == "76.76.21.21"
+
+        now = 105.0
+        monkeypatch.setattr(settings, "PROXY_SHARED_SECRET", "configured-proxy-secret-32-chars!")
+        mismatch_req = _make_request(
+            headers={"x-proxy-secret": "wrong-proxy-secret-sent", "x-forwarded-for": "76.76.21.21"}
+        )
+        assert get_real_client_ip(mismatch_req) == "76.76.21.21"
+
+    warnings = [r.message for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 2
+    assert "not configured" in warnings[0]
+    assert "did not match" in warnings[1]

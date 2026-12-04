@@ -408,3 +408,13 @@ def test_login_and_register_record_trusted_real_client_ip(
     assert ipv6_resp.status_code == 200
     db_session.refresh(user)
     assert user.current_ip == "2001:db8:abcd:1234:cafe:babe:0:99"
+
+    invalid_xff_resp = client.post(
+        "/auth/login",
+        json={"email": "ipcheck@test.com", "password": "password123"},
+        headers={"x-forwarded-for": "198.51.100.99, not-an-ip"},
+    )
+    assert invalid_xff_resp.status_code == 200
+    db_session.refresh(user)
+    # TestClient sets client.host="testclient", which also fails ipaddress parsing -> 127.0.0.1.
+    assert user.current_ip == "127.0.0.1"
