@@ -18,7 +18,9 @@ import type {
   PersistedResult,
   PracticeResultHtmlRequest,
   SaveAnswersResponse,
-  SeriesResponse,
+  SeriesMessageResponse,
+  SeriesOut,
+  SeriesTestsResponse,
   SubmitResult,
   BookmarkNote,
   LoginRequest,
@@ -104,8 +106,8 @@ export const bookmarkAPI = {
 
 // ── Series ────────────────────────────────────────────────────────
 export const seriesAPI = {
-  getAll:   (): Promise<ApiResponse<SeriesResponse>>     => api.get('/series'),
-  getTests: (id: string | number): Promise<ApiResponse<SeriesResponse>>   => api.get(`/series/${id}/tests`),
-  create:   (data: SeriesCreate): Promise<ApiResponse<SeriesResponse>> => api.post('/series', data),
-  delete:   (id: string | number): Promise<ApiResponse<SeriesResponse>>   => api.delete(`/series/${id}`),
+  getAll:   (): Promise<ApiResponse<SeriesOut[]>>                          => api.get('/series'),
+  getTests: (id: string | number): Promise<ApiResponse<SeriesTestsResponse>> => api.get(`/series/${id}/tests`),
+  create:   (data: SeriesCreate): Promise<ApiResponse<SeriesOut>>          => api.post('/series', data),
+  delete:   (id: string | number): Promise<ApiResponse<SeriesMessageResponse>> => api.delete(`/series/${id}`),
 }

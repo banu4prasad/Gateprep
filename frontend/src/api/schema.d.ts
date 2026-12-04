@@ -1404,6 +1404,70 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** SeriesMessageResponse */
+        SeriesMessageResponse: {
+            /** Message */
+            message: string;
+        };
+        /** SeriesOut */
+        SeriesOut: {
+            /**
+             * Completed Count
+             * @default 0
+             */
+            completed_count: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Test Count
+             * @default 0
+             */
+            test_count: number;
+            /** Title */
+            title: string;
+        };
+        /** SeriesSummary */
+        SeriesSummary: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+        };
+        /** SeriesTestItem */
+        SeriesTestItem: {
+            /** Attempt Id */
+            attempt_id?: number | null;
+            /** Description */
+            description?: string | null;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Id */
+            id: number;
+            /** Is Completed */
+            is_completed: boolean;
+            /** Question Count */
+            question_count: number;
+            /** Score */
+            score?: number | null;
+            /** Series Order */
+            series_order?: number | null;
+            /** Title */
+            title: string;
+            /** Total Marks */
+            total_marks?: number | null;
+        };
+        /** SeriesTestsResponse */
+        SeriesTestsResponse: {
+            series: components["schemas"]["SeriesSummary"];
+            /** Tests */
+            tests: components["schemas"]["SeriesTestItem"][];
+        };
         /** StatusUpdate */
         StatusUpdate: {
             /** Is Active */
@@ -2380,7 +2444,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SeriesOut"][];
                 };
             };
         };
@@ -2404,7 +2468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SeriesOut"];
                 };
             };
             /** @description Validation Error */
@@ -2435,7 +2499,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SeriesMessageResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2466,7 +2530,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SeriesTestsResponse"];
                 };
             };
             /** @description Validation Error */
