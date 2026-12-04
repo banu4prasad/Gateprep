@@ -1,0 +1,292 @@
+"""Characterization and regression tests for app.main startup, probes, and docs gating.
+
+All tests run with isolated fakes / in-memory SQLite (never a real DB or real Redis)
+and never reload app.main.
+"""
+import asyncio
+import logging
+
+import pytest
+from fastapi.testclient import TestClient
+from fastapi_cache import FastAPICache
+from fastapi_cache.backends.inmemory import InMemoryBackend
+from fastapi_cache.backends.redis import RedisBackend
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.main as main_module
+from app.core.database import Base, get_db
+
+
+class _FakeRedisClient:
+    """Minimal async Redis test double recording ping and close calls."""
+
+    def __init__(self, *, ping_error: Exception | None = None) -> None:
+        self._ping_error = ping_error
+        self.ping_calls = 0
+        self.close_calls = 0
+
+    async def ping(self) -> bool:
+        self.ping_calls += 1
+        if self._ping_error is not None:
+            raise self._ping_error
+        return True
+
+    async def close(self) -> None:
+        self.close_calls += 1
+
+
+def test_lifespan_local_redis_failure_falls_back_to_in_memory_and_closes_client(
+    monkeypatch, caplog
+):
+    fake_client = _FakeRedisClient(ping_error=ConnectionError("local redis down"))
+    recorded: list[tuple[tuple, dict]] = []
+
+    def fake_from_url(*args, **kwargs):
+        recorded.append((args, kwargs))
+        return fake_client
+
+    monkeypatch.setattr(main_module.aioredis, "from_url", fake_from_url)
+    monkeypatch.setattr(main_module.settings, "REDIS_URL", "redis://localhost:6379/0")
+    FastAPICache.reset()
+
+    async def run() -> None:
+        with caplog.at_level(logging.WARNING, logger="app.main"):
+            async with main_module.lifespan(main_module.app):
+                assert isinstance(FastAPICache.get_backend(), InMemoryBackend)
+
+    try:
+        asyncio.run(run())
+    finally:
+        FastAPICache.reset()
+
+    assert len(recorded) == 1
+    assert recorded[0][0] == ("redis://localhost:6379/0",)
+    assert fake_client.ping_calls == 1
+    assert fake_client.close_calls == 1
+    assert any("using in-memory cache" in rec.message for rec in caplog.records)
+
+
+def test_lifespan_remote_redis_failure_raises_runtime_error_and_closes_client(
+    monkeypatch,
+):
+    fake_client = _FakeRedisClient(ping_error=ConnectionError("remote redis down"))
+
+    monkeypatch.setattr(
+        main_module.aioredis,
+        "from_url",
+        lambda *args, **kwargs: fake_client,
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "REDIS_URL",
+        "rediss://default:SUPER_SECRET_PASSWORD@upstash-host.example.com:6379/0",
+    )
+    FastAPICache.reset()
+
+    async def run() -> None:
+        with pytest.raises(RuntimeError, match="Redis cache unavailable"):
+            async with main_module.lifespan(main_module.app):
+                pass
+
+    try:
+        asyncio.run(run())
+    finally:
+        FastAPICache.reset()
+
+    assert fake_client.ping_calls == 1
+    assert fake_client.close_calls == 1
+
+
+def test_lifespan_healthy_redis_initializes_backend_and_closes_on_shutdown(monkeypatch):
+    fake_client = _FakeRedisClient()
+
+    monkeypatch.setattr(
+        main_module.aioredis,
+        "from_url",
+        lambda *args, **kwargs: fake_client,
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "REDIS_URL",
+        "rediss://default:pass@upstash-host.example.com:6379/0",
+    )
+    FastAPICache.reset()
+
+    async def run() -> None:
+        async with main_module.lifespan(main_module.app):
+            backend = FastAPICache.get_backend()
+            assert isinstance(backend, RedisBackend)
+            assert fake_client.ping_calls == 1
+            assert fake_client.close_calls == 0
+
+    try:
+        asyncio.run(run())
+    finally:
+        FastAPICache.reset()
+
+    assert fake_client.close_calls == 1
+
+
+def test_health_is_static_and_performs_zero_db_queries():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    main_module.app.dependency_overrides[get_db] = lambda: session
+    queries: list[str] = []
+
+    def before_cursor_execute(_conn, _cursor, statement, _params, _ctx, _many):
+        queries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        with TestClient(main_module.app, base_url="https://testserver") as client:
+            queries.clear()
+            response = client.get("/health")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "version": "2.0.0"}
+        assert queries == []
+    finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
+        main_module.app.dependency_overrides.clear()
+        session.close()
+        engine.dispose()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will configure socket_connect_timeout=5 and socket_timeout=3 on aioredis.from_url",
+)
+def test_lifespan_passes_redis_timeouts_to_from_url(monkeypatch):
+    fake_client = _FakeRedisClient()
+    captured_kwargs: dict = {}
+
+    def fake_from_url(*args, **kwargs):
+        captured_kwargs.update(kwargs)
+        return fake_client
+
+    monkeypatch.setattr(main_module.aioredis, "from_url", fake_from_url)
+    monkeypatch.setattr(main_module.settings, "REDIS_URL", "redis://localhost:6379/0")
+    FastAPICache.reset()
+
+    async def run() -> None:
+        async with main_module.lifespan(main_module.app):
+            pass
+
+    try:
+        asyncio.run(run())
+    finally:
+        FastAPICache.reset()
+
+    assert captured_kwargs.get("socket_connect_timeout") == 5
+    assert captured_kwargs.get("socket_timeout") == 3
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will add _redact_redis_url to strip credentials, path, and query",
+)
+def test_redact_redis_url_strips_credentials_and_handles_invalid_inputs():
+    redact = getattr(main_module, "_redact_redis_url", None)
+    assert redact is not None
+    assert redact("rediss://default:SECRET@host.upstash.io:6379/0") == "rediss://host.upstash.io:6379"
+    assert redact("redis://localhost") == "redis://localhost"
+    assert redact("") == ""
+    assert redact("garbage") == "<redacted>"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C2 will redact credentials from RuntimeError and fallback warning logs",
+)
+def test_lifespan_errors_and_warnings_redact_redis_credentials(monkeypatch, caplog):
+    fake_client = _FakeRedisClient(ping_error=ConnectionError("connect failed"))
+    monkeypatch.setattr(
+        main_module.aioredis,
+        "from_url",
+        lambda *args, **kwargs: fake_client,
+    )
+
+    monkeypatch.setattr(
+        main_module.settings,
+        "REDIS_URL",
+        "rediss://default:REMOTE_SECRET@host.upstash.io:6379/0",
+    )
+    FastAPICache.reset()
+
+    async def run_remote() -> None:
+        with pytest.raises(RuntimeError) as exc_info:
+            async with main_module.lifespan(main_module.app):
+                pass
+        message = str(exc_info.value)
+        assert "REMOTE_SECRET" not in message
+        assert "rediss://host.upstash.io:6379" in message
+
+    try:
+        asyncio.run(run_remote())
+    finally:
+        FastAPICache.reset()
+
+    monkeypatch.setattr(
+        main_module.settings,
+        "REDIS_URL",
+        "redis://default:LOCAL_SECRET@localhost:6379/0",
+    )
+    caplog.clear()
+
+    async def run_local() -> None:
+        with caplog.at_level(logging.WARNING, logger="app.main"):
+            async with main_module.lifespan(main_module.app):
+                pass
+
+    try:
+        asyncio.run(run_local())
+    finally:
+        FastAPICache.reset()
+
+    assert "LOCAL_SECRET" not in caplog.text
+    assert "redis://localhost:6379" in caplog.text
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C3 will add GET /ready with include_in_schema=False",
+)
+def test_ready_endpoint_reports_healthy_db():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    main_module.app.dependency_overrides[get_db] = lambda: session
+    try:
+        with TestClient(main_module.app, base_url="https://testserver") as client:
+            response = client.get("/ready")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ready"}
+    finally:
+        main_module.app.dependency_overrides.clear()
+        session.close()
+        engine.dispose()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="C4 will add _docs_urls helper to disable docs on non-local FRONTEND_URL",
+)
+def test_docs_urls_disables_endpoints_for_non_local_frontend_and_keeps_local_defaults():
+    docs_urls = getattr(main_module, "_docs_urls", None)
+    assert docs_urls is not None
+    assert docs_urls("http://localhost:5173") == {}
+    assert docs_urls("https://gateprep.vercel.app") == {
+        "docs_url": None,
+        "redoc_url": None,
+        "openapi_url": None,
+    }
