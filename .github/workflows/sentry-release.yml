@@ -1,0 +1,50 @@
+name: Sentry Release
+
+# Registers each commit on main as a Sentry release (with its commit range, so
+# Sentry can point at suspect commits) and marks a production deploy.
+# Needs repo secrets SENTRY_AUTH_TOKEN (an Organization Token) and SENTRY_ORG.
+# The release name defaults to the commit SHA, which is what Vercel exposes as
+# VERCEL_GIT_COMMIT_SHA, so frontend events match this release automatically.
+# Backend events only match if the backend is deployed with SENTRY_RELEASE set
+# to the same SHA (Hugging Face Spaces does not expose it on its own).
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  sentry-release:
+    runs-on: ubuntu-latest
+    env:
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+    steps:
+      - name: Skip when Sentry is not configured
+        if: ${{ env.SENTRY_AUTH_TOKEN == '' || env.SENTRY_ORG == '' }}
+        run: echo "::warning::SENTRY_AUTH_TOKEN / SENTRY_ORG secrets are not set; skipping Sentry release."
+
+      - uses: actions/checkout@v6
+        if: ${{ env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' }}
+        with:
+          # Full history so Sentry can attach the commit range to the release.
+          fetch-depth: 0
+
+      - name: Create Sentry release (backend)
+        if: ${{ env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' }}
+        uses: getsentry/action-release@v3
+        env:
+          SENTRY_PROJECT: gateprep-backend
+        with:
+          environment: production
+
+      - name: Create Sentry release (frontend)
+        if: ${{ env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' }}
+        uses: getsentry/action-release@v3
+        env:
+          SENTRY_PROJECT: gateprep-frontend
+        with:
+          environment: production

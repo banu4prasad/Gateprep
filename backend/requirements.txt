@@ -16,6 +16,8 @@ cloudinary>=1.40.0
 httpx>=0.27.0
 email-validator>=2.1.0
 slowapi>=0.1.9
+# 3.x only: the data_collection privacy options in app/core/sentry.py do not exist in 2.x.
+sentry-sdk>=3.0.1,<4
 
 # Test runner
 pytest>=9.0.3
