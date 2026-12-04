@@ -1,6 +1,6 @@
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { StrictMode, useRef, useState } from 'react'
+import { StrictMode, useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import NatInput from '../components/test/NatInput'
 import useTestAnswerState from './useTestAnswerState'
@@ -453,7 +453,7 @@ describe('useTestAnswerState NAT sync and ref-first updates', () => {
     expect(externalTimingsRef.current).toEqual({ 1: 7, 2: 5, 3: 4 })
   })
 
-  it.fails('flushes elapsed time to the active question when invoked via a stale flushCurrentTiming reference', () => {
+  it('flushes elapsed time to the active question when invoked via a stale flushCurrentTiming reference', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     const answersRef = { current: {} as Record<number, string | undefined> }
@@ -474,6 +474,7 @@ describe('useTestAnswerState NAT sync and ref-first updates', () => {
     const capturedFlush = result.current.flushCurrentTiming
 
     rerender({ current: 1 })
+    expect(result.current.flushCurrentTiming).toBe(capturedFlush)
     act(() => vi.advanceTimersByTime(5000))
     act(() => capturedFlush())
 
@@ -481,5 +482,49 @@ describe('useTestAnswerState NAT sync and ref-first updates', () => {
     expect(timingsRef.current[2]).toBe(5)
     expect(result.current.timings[1]).toBeUndefined()
     expect(timingsRef.current[1]).toBeUndefined()
+  })
+
+  it('credits time to the prior question without double counting if flushCurrentTiming runs after state change before passive effects flush', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const answersRef = { current: {} as Record<number, string | undefined> }
+    const timingsRef = { current: {} as Record<number, number> }
+    const flushedGapRef = { current: false }
+    let timingsSnapshotDuringGap: Record<number, number> | null = null
+
+    const { result, rerender } = renderHook(
+      ({ current }: { current: number }) => {
+        const state = useTestAnswerState({
+          current,
+          questions,
+          currentQuestion: questions[current],
+          answersRef,
+          timingsRef,
+        })
+
+        useLayoutEffect(() => {
+          if (current === 1 && !flushedGapRef.current) {
+            flushedGapRef.current = true
+            state.flushCurrentTiming()
+            timingsSnapshotDuringGap = { ...timingsRef.current }
+          }
+        }, [current, state])
+
+        return state
+      },
+      { initialProps: { current: 0 } },
+    )
+
+    act(() => vi.advanceTimersByTime(5000))
+    rerender({ current: 1 })
+
+    expect(timingsSnapshotDuringGap).toEqual({ 1: 5 })
+    expect(result.current.timings).toEqual({ 1: 5 })
+    expect(timingsRef.current).toEqual({ 1: 5 })
+
+    act(() => vi.advanceTimersByTime(3000))
+    act(() => result.current.flushCurrentTiming())
+    expect(result.current.timings).toEqual({ 1: 5, 2: 3 })
+    expect(timingsRef.current).toEqual({ 1: 5, 2: 3 })
   })
 })
