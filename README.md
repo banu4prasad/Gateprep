@@ -190,8 +190,9 @@ nothing.
    `Sentry Release` workflow then registers every push to `main` as a release.
 4. Hugging Face Space variables: `SENTRY_DSN` (backend project), plus optional
    `SENTRY_ENVIRONMENT` (default `production`), `SENTRY_TRACES_SAMPLE_RATE`
-   (default `0.1`) and `SENTRY_RELEASE` (the commit SHA, to match the release
-   above; Spaces do not expose it automatically).
+   (default `0.1`), `SENTRY_PROFILE_SESSION_SAMPLE_RATE` (default `0.0`; set > 0
+   only on a plan with Continuous Profiling quota), and `SENTRY_RELEASE` (the
+   commit SHA, to match the release above; Spaces do not expose it automatically).
 5. Vercel, **Production scope only**: `VITE_SENTRY_DSN` (frontend project),
    `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`. A build with the token uploads source maps
    and deletes them from the output; without it nothing is uploaded.

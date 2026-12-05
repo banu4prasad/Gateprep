@@ -157,6 +157,8 @@ class Settings(BaseSettings):
     # Spaces does not expose the git SHA at runtime, so set it from the deploy step.
     SENTRY_RELEASE: str = ""
     SENTRY_TRACES_SAMPLE_RATE: float = 0.1
+    # Continuous profiling requires a Sentry plan with profiling quota; off by default.
+    SENTRY_PROFILE_SESSION_SAMPLE_RATE: float = 0.0
 
     @model_validator(mode="after")
     def _validate_secret_key(self) -> "Settings":
