@@ -116,6 +116,13 @@ def test_protected_route_without_cookie(client, db_session):
     response = client.get("/auth/me")
     assert response.status_code == 401
 
+
+def test_protected_route_rejects_garbage_token(client):
+    client.cookies.set(settings.AUTH_COOKIE_NAME, "not-a-jwt")
+    response = client.get("/auth/me")
+    assert response.status_code == 401
+
+
 def test_logout_flow(client, db_session):
     client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "password123"})
     client.post("/auth/login", json={"email": "test@test.com", "password": "password123"})
