@@ -1,0 +1,10 @@
+-r requirements.txt
+
+# Test runner and ASGI test client
+httpx>=0.27.0
+pytest>=9.0.3
+
+# Type checking
+mypy>=1.20.0
+types-passlib
+types-redis
