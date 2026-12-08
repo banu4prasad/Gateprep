@@ -1,21 +1,78 @@
+# Key = label name. A PR gets every label whose rule matches.
+
+# ---------- Area ----------
 frontend:
   - changed-files:
       - any-glob-to-any-file: 'frontend/**'
 
 backend:
   - changed-files:
-      - any-glob-to-any-file: 'backend/**'
+      - any-glob-to-any-file:
+          - 'backend/**'
+          - 'Dockerfile'          # root image runs the backend
+
+# ---------- Review carefully ----------
+database:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/alembic/**'
+          - 'backend/alembic.ini'
+          - 'backend/app/models/**'
+          - 'backend/app/core/database.py'
+
+security:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/app/core/security.py'
+          - 'backend/app/core/csrf.py'
+          - 'backend/app/core/limiter.py'
+          - 'backend/app/api/deps.py'
+          - 'backend/app/api/routes/auth.py'
+          - 'frontend/api/proxy.js'
+
+# ---------- Kind of change ----------
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/tests/**'
+          - 'backend/pytest.ini'
+          - 'frontend/e2e/**'
+          - 'frontend/src/tests/**'
+          - 'frontend/**/*.test.{js,ts,tsx}'
+          - 'frontend/playwright.config.ts'
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/requirements.txt'
+          - 'frontend/package.json'
+          - 'frontend/package-lock.json'
 
 ci:
   - changed-files:
       - any-glob-to-any-file: '.github/**'
 
+deploy:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'Dockerfile'
+          - 'backend/Dockerfile'
+          - 'frontend/Dockerfile'
+          - 'docker-compose.yml'
+          - '.dockerignore'
+          - 'frontend/nginx.conf'
+          - 'frontend/vercel.json'
+
 documentation:
   - changed-files:
-      - any-glob-to-any-file: '**/*.md'
+      # a .md file that is NOT an agent note in .jules/
+      - all-globs-to-any-file:
+          - '**/*.md'
+          - '!.jules/**'
 
+# ---------- From branch name ----------
 bug:
-  - head-branch: '^fix/'
+  - head-branch: ['^fix[/-]', '^hotfix/']
 
 enhancement:
-  - head-branch: '^feat/'
+  - head-branch: ['^feat[/-]', '^feature/', '^perf/']
