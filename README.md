@@ -34,7 +34,7 @@ cd backend
 python -m venv venv
 venv\Scripts\activate        # Windows
 source venv/bin/activate     # Mac/Linux
-pip install -r requirements.txt
+pip install -r requirements-dev.txt  # or requirements.txt for runtime only
 # Create .env and edit with your values
 python -m uvicorn app.main:app --reload --port 8000
 ```

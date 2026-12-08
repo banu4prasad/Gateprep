@@ -15,8 +15,8 @@ WORKDIR $HOME/app
 
 COPY --chown=user:user backend/requirements.txt ./requirements.txt
 
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --only-binary=:all: --upgrade pip \
+    && pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
 COPY --chown=user:user backend/ .
 
