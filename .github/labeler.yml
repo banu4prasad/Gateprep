@@ -28,6 +28,7 @@ admin:
       - any-glob-to-any-file:
           - 'backend/app/api/routes/admin/**'
           - 'frontend/src/hooks/useQuestionFormMode.ts'
+          - 'frontend/src/hooks/useTestFormEditor.ts'
   - changed-files:
       - all-globs-to-any-file:
           - 'frontend/src/hooks/useAdmin*.ts'
