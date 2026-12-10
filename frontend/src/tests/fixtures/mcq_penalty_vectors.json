@@ -1,0 +1,8 @@
+[
+  { "marks": 0.5, "expected_penalty": 0.17 },
+  { "marks": 1, "expected_penalty": 0.33 },
+  { "marks": 1.5, "expected_penalty": 0.5 },
+  { "marks": 2, "expected_penalty": 0.67 },
+  { "marks": 3, "expected_penalty": 1.0 },
+  { "marks": 4, "expected_penalty": 1.33 }
+]
