@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import vectors from '@/tests/fixtures/nat_test_vectors.json'
+import mcqPenaltyVectors from '@/tests/fixtures/mcq_penalty_vectors.json'
 import {
+  defaultMcqPenalty,
+  EMPTY_QUESTION,
   isValidNatAnswer,
   validateQuestionInput,
 } from './questionUtils'
@@ -69,5 +72,22 @@ describe('validateQuestionInput', () => {
       options: ['1', '', '3', '4'],
       correct_answer: 'A',
     })).toBe('Fill all 4 options')
+  })
+})
+
+describe('defaultMcqPenalty', () => {
+  it.each(mcqPenaltyVectors)(
+    'computes $expected_penalty for $marks marks',
+    ({ marks, expected_penalty }) => {
+      expect(defaultMcqPenalty(marks)).toBe(expected_penalty)
+    },
+  )
+
+  it('falls back to 0.33 for non-positive or non-finite marks and initializes EMPTY_QUESTION', () => {
+    expect(defaultMcqPenalty(0)).toBe(0.33)
+    expect(defaultMcqPenalty(-2)).toBe(0.33)
+    expect(defaultMcqPenalty(Number.NaN)).toBe(0.33)
+    expect(defaultMcqPenalty(Number.POSITIVE_INFINITY)).toBe(0.33)
+    expect(EMPTY_QUESTION.negative_marks).toBe(0.33)
   })
 })
