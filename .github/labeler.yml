@@ -11,6 +11,50 @@ backend:
           - 'backend/**'
           - 'Dockerfile'          # root image runs the backend
 
+api:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/app/api/routes/**'
+          - 'backend/app/schemas/**'
+          - 'backend/app/scripts/export_openapi.py'
+          - 'frontend/src/types/api.ts'
+  - changed-files:
+      - all-globs-to-any-file:
+          - 'frontend/src/api/**'
+          - '!**/*.test.*'
+
+admin:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/app/api/routes/admin/**'
+          - 'frontend/src/hooks/useQuestionFormMode.ts'
+          - 'frontend/src/hooks/useTestFormEditor.ts'
+  - changed-files:
+      - all-globs-to-any-file:
+          - 'frontend/src/hooks/useAdmin*.ts'
+          - '!**/*.test.*'
+  - changed-files:
+      - all-globs-to-any-file:
+          - 'frontend/src/pages/Admin*.tsx'
+          - '!**/*.test.*'
+  - changed-files:
+      - all-globs-to-any-file:
+          - 'frontend/src/components/admin/**'
+          - '!**/*.test.*'
+
+auth:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'backend/app/api/routes/auth.py'
+          - 'frontend/src/context/AuthContext.tsx'
+          - 'frontend/src/pages/Login.tsx'
+          - 'frontend/src/pages/Register.tsx'
+          - 'frontend/src/pages/ForgotPassword.tsx'
+          - 'frontend/src/pages/ResetPassword.tsx'
+          - 'frontend/src/pages/Pending.tsx'
+          - 'frontend/src/components/shared/ProtectedRoute.tsx'
+          - 'frontend/src/components/shared/AuthLayout.tsx'
+
 # ---------- Review carefully ----------
 database:
   - changed-files:
@@ -27,7 +71,6 @@ security:
           - 'backend/app/core/csrf.py'
           - 'backend/app/core/limiter.py'
           - 'backend/app/api/deps.py'
-          - 'backend/app/api/routes/auth.py'
           - 'frontend/api/proxy.js'
 
 # ---------- Kind of change ----------
@@ -36,16 +79,18 @@ tests:
       - any-glob-to-any-file:
           - 'backend/tests/**'
           - 'backend/pytest.ini'
+          - 'backend/app/scripts/seed_e2e.py'
           - 'frontend/e2e/**'
           - 'frontend/src/tests/**'
-          - 'frontend/**/*.test.{js,ts,tsx}'
+          - 'frontend/**/*.test.js'
+          - 'frontend/**/*.test.ts'
+          - 'frontend/**/*.test.tsx'
           - 'frontend/playwright.config.ts'
 
 dependencies:
   - changed-files:
       - any-glob-to-any-file:
-          - 'backend/requirements.txt'
-          - 'backend/requirements-dev.txt'
+          - 'backend/requirements*.txt'
           - 'frontend/package.json'
           - 'frontend/package-lock.json'
 
@@ -62,20 +107,28 @@ deploy:
           - 'frontend/Dockerfile'
           - 'frontend/.dockerignore'
           - 'docker-compose.yml'
-          - '.dockerignore'
+          - '**/.dockerignore'
           - 'frontend/nginx.conf'
           - 'frontend/vercel.json'
 
 documentation:
   - changed-files:
-      # a .md file that is NOT an agent note in .jules/
+      # a .md file that is NOT an agent note or instruction file
       - all-globs-to-any-file:
           - '**/*.md'
           - '!.jules/**'
+          - '!.agents/**'
+          - '!AGENTS.md'
 
 # ---------- From branch name ----------
 bug:
-  - head-branch: ['^fix[/-]', '^hotfix/']
+  - head-branch: ['^fix[/-]', '^hotfix[/-]', '^bug(fix)?[/-]']
 
 enhancement:
-  - head-branch: ['^feat[/-]', '^feature/', '^perf/']
+  - head-branch: ['^feat[/-]', '^feature[/-]']
+
+performance:
+  - head-branch: ['^perf[/-]']
+
+refactor:
+  - head-branch: ['^refactor[/-]']
