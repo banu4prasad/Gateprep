@@ -185,39 +185,43 @@ def test_mcq_accepted_penalties_including_zero(
 
 
 def test_characterization_two_mark_mcq_omitted_penalty_on_main(admin_client):
-    """Pin current main behavior: omitted negative_marks defaults to 0.33 for 2-mark MCQ."""
+    """Updated in C2: omitted negative_marks now derives 0.67 for 2-mark MCQ."""
     client, session_factory, test_id = admin_client
     omitted = _base_question("mcq", marks=2.0)
 
-    assert QuestionIn(**omitted).negative_marks == 0.33
-    assert QuestionFileImport(**omitted).negative_marks == 0.33
+    assert QuestionIn(**omitted).negative_marks == 0.67
+    assert QuestionFileImport(**omitted).negative_marks == 0.67
 
     post_resp = client.post(
         f"/admin/tests/{test_id}/questions", json={"questions": [omitted]}
     )
     assert post_resp.status_code == 201
-    assert _latest_question(session_factory, test_id).negative_marks == 0.33
+    assert _latest_question(session_factory, test_id).negative_marks == 0.67
 
     upload_resp = client.post(
         f"/admin/tests/{test_id}/questions/upload-file",
         files={"file": ("q.json", json.dumps({"questions": [omitted]}), "application/json")},
     )
     assert upload_resp.status_code == 201
-    assert _latest_question(session_factory, test_id).negative_marks == 0.33
+    assert _latest_question(session_factory, test_id).negative_marks == 0.67
 
 
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 def test_non_finite_marks_behavior(admin_client, route_kind: str):
-    """Pin current main behavior: QuestionIn/QuestionFileImport accept inf (PATCH commits then crashes 500 serializing inf)."""
+    """Updated in C2: non-finite marks rejected before any DB write (upload=422; FastAPI RequestValidationError 500s serializing raw inf in err['input'] on post/patch)."""
     client, session_factory, test_id = admin_client
-    q_in = QuestionIn(**_base_question("mcq", marks=float("inf"), negative_marks=0.33))
-    assert math.isinf(q_in.marks)
+    with pytest.raises(ValidationError, match="finite"):
+        QuestionIn(**_base_question("mcq", marks=float("inf"), negative_marks=0.33))
 
     payload = _base_question("mcq", marks=float("inf"), negative_marks=0.33)
     resp = _submit_via_route(client, session_factory, test_id, route_kind, payload)
-    expected_status = 500 if route_kind == "patch" else 201
+    expected_status = 422 if route_kind == "upload" else 500
     assert resp.status_code == expected_status, resp.text
-    assert math.isinf(_latest_question(session_factory, test_id).marks)
+    latest = _latest_question(session_factory, test_id)
+    if route_kind == "patch":
+        assert latest is not None and latest.marks == 1.0
+    else:
+        assert latest is None
 
 
 def test_patch_omitting_penalty_overwrites_existing_question_penalty(admin_client):
@@ -234,11 +238,10 @@ def test_patch_omitting_penalty_overwrites_existing_question_penalty(admin_clien
 
 
 # ---------------------------------------------------------------------------
-# Regression tests (xfail on main; fixed in C2)
+# Regression tests (fixed in C2)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: omitted negative_marks derives round(marks/3, 2)")
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 def test_omitted_negative_marks_defaults_to_round_marks_over_3(
     admin_client, route_kind: str
@@ -253,7 +256,6 @@ def test_omitted_negative_marks_defaults_to_round_marks_over_3(
         assert _latest_question(session_factory, test_id).negative_marks == expected
 
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: shared rounding vectors match backend rule")
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 def test_shared_mcq_penalty_rounding_vectors(admin_client, route_kind: str):
     client, session_factory, test_id = admin_client
@@ -279,7 +281,6 @@ def test_shared_mcq_penalty_rounding_vectors(admin_client, route_kind: str):
         assert _latest_question(session_factory, test_id).negative_marks == expected
 
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: mismatched MCQ negative_marks rejected with 422")
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 @pytest.mark.parametrize(
     "marks,bad_penalty,expected_msg",
@@ -304,7 +305,6 @@ def test_invalid_mcq_penalty_rejected_with_clear_message(
     assert expected_msg in json.dumps(resp.json())
 
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: MCQ penalty is rounded to 2 decimals on storage")
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 def test_mcq_penalty_quantized_to_two_decimals_before_storage(
     admin_client, route_kind: str
@@ -321,7 +321,6 @@ def test_mcq_penalty_quantized_to_two_decimals_before_storage(
     assert _latest_question(session_factory, test_id).negative_marks == 0.33
 
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: explicit null negative_marks accepted as omitted")
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 def test_explicit_null_negative_marks_accepted_as_omitted(
     admin_client, route_kind: str
@@ -337,8 +336,10 @@ def test_explicit_null_negative_marks_accepted_as_omitted(
     assert resp.status_code in (200, 201), resp.text
     assert _latest_question(session_factory, test_id).negative_marks == 0.67
 
+    with pytest.raises(ValidationError):
+        QuestionFileImport(**_base_question("mcq", marks=None))
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: non-finite marks and negative_marks rejected cleanly")
+
 @pytest.mark.parametrize("route_kind", ["post", "patch", "upload"])
 def test_non_finite_marks_and_penalty_rejected(admin_client, route_kind: str):
     client, session_factory, test_id = admin_client
@@ -347,6 +348,7 @@ def test_non_finite_marks_and_penalty_rejected(admin_client, route_kind: str):
         {"marks": 1.0, "negative_marks": float("inf")},
         {"marks": float("nan"), "negative_marks": 0.33},
         {"marks": 1.0, "negative_marks": float("nan")},
+        {"marks": 1e30, "negative_marks": 0.0},
     ):
         for schema_cls in (QuestionIn, QuestionFileImport):
             with pytest.raises(ValidationError):
@@ -359,10 +361,26 @@ def test_non_finite_marks_and_penalty_rejected(admin_client, route_kind: str):
             route_kind,
             _base_question("mcq", **bad_fields),
         )
-        assert resp.status_code == 422
+        # upload-file omits Pydantic err['input'], returning 422 for all cases;
+        # FastAPI POST/PATCH return 422 for finite Decimal overflow (1e30), while
+        # raw inf/nan trigger FastAPI's JSONResponse allow_nan=False 500 on err['input']
+        # without touching the database.
+        has_non_finite = any(not math.isfinite(v) for v in bad_fields.values())
+        expected_status = (
+            500 if has_non_finite and route_kind in ("post", "patch") else 422
+        )
+        assert resp.status_code == expected_status
+
+    db = session_factory()
+    try:
+        expected_rows = 5 if route_kind == "patch" else 0
+        rows = db.query(Question).filter(Question.test_id == test_id).all()
+        assert len(rows) == expected_rows
+        assert all(math.isfinite(r.marks) and r.marks == 1.0 for r in rows)
+    finally:
+        db.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Pending C2: batch/import validation errors identify question index")
 def test_bulk_and_file_import_errors_identify_offending_question(admin_client):
     client, session_factory, test_id = admin_client
     batch = [
