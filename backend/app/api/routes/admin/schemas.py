@@ -1,9 +1,12 @@
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import math
 from typing import List, Optional
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -117,6 +120,33 @@ class AdminTestUpdateOut(BaseModel):
 class AdminMessageOut(BaseModel):
     message: str
 
+_PENALTY_SCALE = Decimal("0.01")
+_PENALTY_ZERO = Decimal("0")
+
+
+def _quantize_penalty(value: Decimal) -> Decimal:
+    return value.quantize(_PENALTY_SCALE, rounding=ROUND_HALF_UP)
+
+
+def _resolve_mcq_negative_marks(marks: float, negative_marks: Optional[float]) -> float:
+    """Validate/derive MCQ negative_marks (0 or round(marks/3, 2)) via Decimal."""
+    try:
+        expected = _quantize_penalty(Decimal(str(marks)) / 3)
+        if negative_marks is None:
+            return float(expected)
+        provided = _quantize_penalty(Decimal(str(negative_marks)))
+    except InvalidOperation as exc:
+        raise ValueError(
+            "marks and negative_marks must be within valid decimal bounds"
+        ) from exc
+
+    if provided not in (_PENALTY_ZERO, expected):
+        raise ValueError(
+            f"negative_marks for a {marks:g}-mark MCQ must be 0 or {expected} (got {provided})"
+        )
+    return float(provided)
+
+
 class QuestionValidationMixin(BaseModel):
     @model_validator(mode="after")
     def validate_answer_shape(self):
@@ -128,7 +158,7 @@ class QuestionValidationMixin(BaseModel):
             if q_type not in {"mcq", "msq", "nat"}:
                 raise ValueError("question_type must be one of mcq, msq, or nat")
             self.question_type = q_type
-            
+
         self.correct_answer = self.correct_answer.strip().upper().replace(" ", "")
         if not self.correct_answer:
             raise ValueError("correct_answer is required")
@@ -142,10 +172,20 @@ class QuestionValidationMixin(BaseModel):
                     "mcq and msq questions must have at least 4 non-empty options"
                 )
         self.correct_answer = answer
-        if neg_override is not None:
-            self.negative_marks = neg_override
         if clear_opts:
             self.options = []
+
+        if not math.isfinite(self.marks):
+            raise ValueError("marks must be finite")
+        if self.negative_marks is not None and not math.isfinite(self.negative_marks):
+            raise ValueError("negative_marks must be finite")
+
+        if neg_override is not None:
+            self.negative_marks = neg_override
+        else:
+            self.negative_marks = _resolve_mcq_negative_marks(
+                self.marks, self.negative_marks
+            )
 
         return self
 
@@ -155,7 +195,7 @@ class QuestionIn(QuestionValidationMixin):
     options: List[str] = []
     correct_answer: str
     marks: float = Field(1.0, gt=0)
-    negative_marks: float = Field(0.33, ge=0)
+    negative_marks: Optional[float] = Field(None, ge=0)
     subject: Optional[str] = None
     topic: Optional[str] = None
 
@@ -170,7 +210,7 @@ class QuestionFileImport(QuestionValidationMixin):
     options: List[str] = Field(default_factory=list)
     correct_answer: str = Field(..., min_length=1)
     marks: float = Field(1.0, gt=0)
-    negative_marks: float = Field(0.33, ge=0)
+    negative_marks: Optional[float] = Field(None, ge=0)
     order_index: Optional[int] = None
     subject: Optional[str] = None
     topic: Optional[str] = None
@@ -204,7 +244,9 @@ class QuestionFileImport(QuestionValidationMixin):
 
     @field_validator("marks", "negative_marks", mode="before")
     @classmethod
-    def validate_numeric_fields(cls, value):
+    def validate_numeric_fields(cls, value, info: ValidationInfo):
+        if value is None and info.field_name == "negative_marks":
+            return None
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("field must be a number")
         return float(value)

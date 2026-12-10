@@ -68,7 +68,7 @@ class AdminQuestionFileUploadTests(unittest.TestCase):
                     "options": ["Quick sort", "Heap sort", "Merge sort", "Selection sort"],
                     "correct_answer": "C",
                     "marks": 2,
-                    "negative_marks": 0.66,
+                    "negative_marks": 0.67,
                     "order_index": 4,
                     "subject": "Algorithms",
                     "topic": "Sorting",
@@ -334,7 +334,7 @@ class AdminQuestionFileUploadTests(unittest.TestCase):
                 "options": ["A", "B", "C", "D"],
                 "correct_answer": "Z",
                 "marks": 2.0,
-                "negative_marks": 0.66,
+                "negative_marks": 0.67,
             },
         )
 
@@ -527,7 +527,7 @@ class AdminQuestionFileUploadTests(unittest.TestCase):
                 "options": ["A", "B", "C", "D"],
                 "correct_answer": "C",
                 "marks": 4.0,
-                "negative_marks": 0.66,
+                "negative_marks": 1.33,
             },
         )
         self.assertEqual(response.status_code, 200)

@@ -57,7 +57,7 @@ Run commands from the repository root unless a `cd` is shown.
 
 ### Backend
 
-- Install dependencies: `cd backend && pip install -r requirements.txt`
+- Install dependencies: `cd backend && pip install -r requirements-dev.txt` (`requirements.txt` for runtime only)
 - Run API locally: `cd backend && python -m uvicorn app.main:app --reload --port 8000`
 - Run backend tests: `cd backend && pytest`
 

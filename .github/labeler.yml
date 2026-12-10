@@ -103,7 +103,9 @@ deploy:
       - any-glob-to-any-file:
           - 'Dockerfile'
           - 'backend/Dockerfile'
+          - 'backend/.dockerignore'
           - 'frontend/Dockerfile'
+          - 'frontend/.dockerignore'
           - 'docker-compose.yml'
           - '**/.dockerignore'
           - 'frontend/nginx.conf'

@@ -2,7 +2,14 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { X } from 'lucide-react'
 import Spinner from '../shared/Spinner'
-import { EMPTY_QUESTION, isQuestionType, OPTION_LETTERS, validateQuestionInput } from './questionUtils'
+import {
+  defaultMcqPenalty,
+  EMPTY_QUESTION,
+  isQuestionType,
+  OPTION_LETTERS,
+  resolveNegativeMarksOnMarksChange,
+  validateQuestionInput,
+} from './questionUtils'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { CustomSelect } from '@/components/ui/select'
@@ -85,7 +92,7 @@ export default function QuestionForm({ onAdd, onClose }: QuestionFormProps): Rea
                   ...prev,
                   question_type: val,
                   correct_answer: '',
-                  negative_marks: val === 'mcq' ? 0.33 : 0,
+                  negative_marks: val === 'mcq' ? defaultMcqPenalty(prev.marks) : 0,
                 }))
               }
             }}
@@ -97,19 +104,33 @@ export default function QuestionForm({ onAdd, onClose }: QuestionFormProps): Rea
           />
         </div>
         <div>
-          <label className="label">Marks</label>
+          <label className="label" htmlFor="question-marks-input">Marks</label>
           <input
+            id="question-marks-input"
             type="number"
             className="input"
             value={question.marks}
             step={0.5}
             min={0.5}
-            onChange={event => setQuestion(prev => ({ ...prev, marks: +event.target.value }))}
+            onChange={event => {
+              const nextMarks = +event.target.value
+              setQuestion(prev => ({
+                ...prev,
+                marks: nextMarks,
+                negative_marks: resolveNegativeMarksOnMarksChange(
+                  prev.question_type,
+                  prev.marks,
+                  nextMarks,
+                  prev.negative_marks,
+                ),
+              }))
+            }}
           />
         </div>
         <div>
-          <label className="label">Neg. Marks</label>
+          <label className="label" htmlFor="question-negative-marks-input">Neg. Marks</label>
           <input
+            id="question-negative-marks-input"
             type="number"
             className="input"
             value={question.negative_marks}

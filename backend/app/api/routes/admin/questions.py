@@ -151,6 +151,8 @@ def _apply_question_payload(question: Question, payload: QuestionIn) -> list[str
     question.options = payload.options
     question.correct_answer = payload.correct_answer
     question.marks = payload.marks
+    if payload.negative_marks is None:
+        raise ValueError("negative_marks must be resolved before persisting")
     question.negative_marks = payload.negative_marks
     question.subject = payload.subject
     question.topic = payload.topic

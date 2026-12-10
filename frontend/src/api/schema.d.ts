@@ -1273,11 +1273,8 @@ export interface components {
              * @default 1
              */
             marks: number;
-            /**
-             * Negative Marks
-             * @default 0.33
-             */
-            negative_marks: number;
+            /** Negative Marks */
+            negative_marks?: number | null;
             /**
              * Options
              * @default []
