@@ -22,13 +22,44 @@ export interface QuestionCreateFormState extends Omit<QuestionFormState, 'marks'
   negative_marks: number
 }
 
+export function defaultMcqPenalty(marks: number): number {
+  if (!Number.isFinite(marks) || marks <= 0) {
+    return 0.33
+  }
+  return Math.round((marks / 3) * 100) / 100
+}
+
+export function resolveNegativeMarksOnMarksChange<T extends number | string>(
+  questionType: QuestionType,
+  oldMarksRaw: number | string,
+  newMarksRaw: number | string,
+  currentNegativeMarks: T,
+): T | number {
+  if (questionType !== 'mcq') {
+    return currentNegativeMarks
+  }
+  const currentText = String(currentNegativeMarks).trim()
+  if (!currentText) {
+    return currentNegativeMarks
+  }
+  const currentNeg = Number(currentText)
+  if (!Number.isFinite(currentNeg)) {
+    return currentNegativeMarks
+  }
+  const oldDefault = defaultMcqPenalty(Number(oldMarksRaw))
+  if (Math.round(currentNeg * 100) === Math.round(oldDefault * 100)) {
+    return defaultMcqPenalty(Number(newMarksRaw))
+  }
+  return currentNegativeMarks
+}
+
 export const EMPTY_QUESTION: QuestionCreateFormState = {
   question_type: 'mcq',
   question_text: '',
   options: ['', '', '', ''],
   correct_answer: 'A',
   marks: 1,
-  negative_marks: 0.33,
+  negative_marks: defaultMcqPenalty(1),
   subject: '',
 }
 

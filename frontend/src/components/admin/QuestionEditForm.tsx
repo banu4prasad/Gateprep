@@ -2,12 +2,18 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { Save, X } from 'lucide-react'
 import Spinner from '../shared/Spinner'
-import { OPTION_LETTERS, optionsFromQuestion, validateQuestionInput } from './questionUtils'
+import {
+  defaultMcqPenalty,
+  isQuestionType,
+  OPTION_LETTERS,
+  optionsFromQuestion,
+  resolveNegativeMarksOnMarksChange,
+  validateQuestionInput,
+} from './questionUtils'
 import { Button } from '@/components/ui/button'
 import { CustomSelect } from '@/components/ui/select'
 import { getApiErrorDetail } from '@/lib/apiError'
 import type { ChangeEvent, FormEvent, ReactElement } from 'react'
-import { isQuestionType } from './questionUtils'
 import type { AdminQuestion, QuestionFormState, QuestionType } from './questionUtils'
 import type { QuestionIn } from '@/types/api'
 
@@ -44,7 +50,7 @@ export default function QuestionEditForm({ question, onSave, onCancel }: Questio
       ...prev,
       question_type: questionType,
       correct_answer: '',
-      negative_marks: questionType === 'mcq' ? 0.33 : 0,
+      negative_marks: questionType === 'mcq' ? defaultMcqPenalty(Number(prev.marks)) : 0,
     }))
   }
 
@@ -107,19 +113,33 @@ export default function QuestionEditForm({ question, onSave, onCancel }: Questio
           />
         </div>
         <div>
-          <label className="label">Marks</label>
+          <label className="label" htmlFor="question-edit-marks-input">Marks</label>
           <input
+            id="question-edit-marks-input"
             type="number"
             className="input"
             value={form.marks}
             step={0.5}
             min={0.5}
-            onChange={event => setForm(prev => ({ ...prev, marks: event.target.value }))}
+            onChange={event => {
+              const nextMarks = event.target.value
+              setForm(prev => ({
+                ...prev,
+                marks: nextMarks,
+                negative_marks: resolveNegativeMarksOnMarksChange(
+                  prev.question_type,
+                  prev.marks,
+                  nextMarks,
+                  prev.negative_marks,
+                ),
+              }))
+            }}
           />
         </div>
         <div>
-          <label className="label">Neg. Marks</label>
+          <label className="label" htmlFor="question-edit-negative-marks-input">Neg. Marks</label>
           <input
+            id="question-edit-negative-marks-input"
             type="number"
             className="input"
             value={form.negative_marks}
