@@ -38,6 +38,9 @@ class User(Base):
     google_id: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
     profile_photo: Mapped[str | None] = mapped_column(String(500), nullable=True)
     current_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    session_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_session_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     current_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
@@ -233,3 +236,35 @@ class Bookmark(Base):
 
     user = relationship("User", back_populates="bookmarks")
     question = relationship("Question", back_populates="bookmarks")
+
+
+class AdminAuditLog(Base):
+    """Append-only audit trail for sensitive admin mutations.
+
+    Never store raw passwords, reset tokens, or session IDs in `details`.
+    """
+
+    __tablename__ = "admin_audit_logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    action: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    details: Mapped[dict | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=True
+    )
+    client_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        index=True,
+    )
+
+    __table_args__ = (
+        Index("ix_admin_audit_logs_created_at_id", "created_at", "id"),
+    )
+
+    actor = relationship("User", foreign_keys=[actor_user_id])

@@ -1,15 +1,16 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi_cache.decorator import cache
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import clear_user_session, require_admin
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import generate_reset_token, hash_reset_token
+from app.core.limiter import limiter
+from app.core.security import generate_reset_token, hash_reset_token, verify_password
 from app.models.models import PasswordResetToken, User, UserRole
 from app.core.cache_utils import (
     ADMIN_USERS_CACHE_NAMESPACE,
@@ -22,9 +23,11 @@ from .helpers import (
     _parse_user_cursor,
     _password_reset_url,
     _utcnow,
+    record_admin_audit,
 )
 from .schemas import (
     AdminUsersPage,
+    PasswordResetCreateRequest,
     PasswordResetOut,
     RoleUpdate,
     RoleUpdateOut,
@@ -155,6 +158,7 @@ def list_users(
 def update_role(
     user_id: int,
     payload: RoleUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current=Depends(require_admin),
 ):
@@ -164,10 +168,24 @@ def update_role(
     if user.id == current.id:
         raise HTTPException(status_code=400, detail="Cannot change your own role")
     old_role = user.role
-    user.role = UserRole(payload.role)
-    if old_role == UserRole.admin and user.role != UserRole.admin:
-        # Demoted admins must sign in again instead of riding an admin-era session.
-        user.current_session_id = None
+    user.role = payload.role
+    if old_role != user.role:
+        # Invalidate existing sessions on any role change so new privileges/
+        # demotions require a fresh authentication.
+        clear_user_session(user)
+    record_admin_audit(
+        db,
+        actor_user_id=current.id,
+        action="user.role_updated",
+        target_type="user",
+        target_id=user.id,
+        details={
+            "old_role": old_role.value,
+            "new_role": user.role.value,
+            "approved": old_role == UserRole.user and user.role == UserRole.aspirant,
+        },
+        request=request,
+    )
     db.commit()
     db.refresh(user)
     clear_admin_users_cache()
@@ -182,6 +200,7 @@ def update_role(
 def update_status(
     user_id: int,
     payload: StatusUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current=Depends(require_admin),
 ):
@@ -190,10 +209,23 @@ def update_status(
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current.id:
         raise HTTPException(status_code=400, detail="Cannot change your own status")
+    previous_active = user.is_active
     user.is_active = payload.is_active
     if not user.is_active:
         # Without this, reactivating the user would revive their old cookies.
-        user.current_session_id = None
+        clear_user_session(user)
+    record_admin_audit(
+        db,
+        actor_user_id=current.id,
+        action="user.status_updated",
+        target_type="user",
+        target_id=user.id,
+        details={
+            "previous_is_active": previous_active,
+            "new_is_active": user.is_active,
+        },
+        request=request,
+    )
     db.commit()
     clear_admin_users_cache()
     return {
@@ -231,15 +263,34 @@ def _create_reset_token(
     return token, expires_at
 
 @router.post("/users/{user_id}/password-reset", response_model=PasswordResetOut)
+@limiter.limit("5/minute")
 def create_password_reset_link(
-    user_id: int, db: Session = Depends(get_db), current=Depends(require_admin)
+    user_id: int,
+    request: Request,
+    payload: PasswordResetCreateRequest,
+    db: Session = Depends(get_db),
+    current=Depends(require_admin),
 ):
+    if not current.hashed_password or not verify_password(
+        payload.admin_password, current.hashed_password
+    ):
+        raise HTTPException(status_code=403, detail="Invalid admin password")
+
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
     _revoke_existing_reset_tokens(db, user.id)
     token, expires_at = _create_reset_token(db, user.id, current.id)
+    record_admin_audit(
+        db,
+        actor_user_id=current.id,
+        action="user.password_reset_created",
+        target_type="user",
+        target_id=user.id,
+        details={"target_email": user.email, "expires_at": expires_at.isoformat()},
+        request=request,
+    )
     db.commit()
 
     reset_url, is_local = _password_reset_url(token)

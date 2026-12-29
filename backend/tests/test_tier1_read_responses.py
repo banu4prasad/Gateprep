@@ -1,6 +1,6 @@
 import json
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -122,6 +122,7 @@ def read_setup():
 def _cookies(user, session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     session.commit()
     token = create_access_token(
         {

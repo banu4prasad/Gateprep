@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import pytest
 import secrets
 from fastapi.testclient import TestClient
@@ -35,6 +36,7 @@ def client(db_session):
 def _auth_cookie(user, db_session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     db_session.commit()
     token = create_access_token({"sub": str(user.id), "role": user.role.value if hasattr(user.role, 'value') else user.role, "sid": session_id, "auth": "cookie"})
     return {settings.AUTH_COOKIE_NAME: token}

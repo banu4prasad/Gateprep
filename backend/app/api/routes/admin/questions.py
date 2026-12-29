@@ -3,7 +3,7 @@ import logging
 from collections.abc import Sequence
 from typing import Any, List
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -18,7 +18,8 @@ from app.services.cloudinary_service import (
     delete_image,
     upload_image,
 )
-from .helpers import _question_out, _test_has_attempts, read_upload_bytes
+from app.core.limiter import get_real_client_ip
+from .helpers import _question_out, _test_has_attempts, read_upload_bytes, record_admin_audit
 from .schemas import QuestionFileImport, QuestionIn, QuestionsBulk
 
 router = APIRouter()
@@ -267,7 +268,12 @@ def _validate_raw_questions(raw_questions: list) -> list[QuestionFileImport]:
     return validated
 
 def _persist_imported_questions(
-    db: Session, test_id: int, questions: list[QuestionFileImport]
+    db: Session,
+    test_id: int,
+    questions: list[QuestionFileImport],
+    *,
+    actor_user_id: int | None = None,
+    client_ip: str | None = None,
 ) -> tuple[int, int]:
     """Bulk-insert validated questions into a locked test. Returns (imported_count, new_total)."""
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
@@ -309,6 +315,15 @@ def _persist_imported_questions(
     try:
         db.add_all(new_rows)
         test.total_marks = (test.total_marks or 0.0) + total_marks
+        record_admin_audit(
+            db,
+            actor_user_id=actor_user_id,
+            action="question.imported",
+            target_type="test",
+            target_id=test.id,
+            details={"count": len(questions)},
+            client_ip=client_ip,
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -332,8 +347,9 @@ def get_questions(
 def add_questions(
     test_id: int,
     payload: QuestionsBulk,
+    request: Request,
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
@@ -349,6 +365,15 @@ def add_questions(
     try:
         total_added = _insert_questions(db, test_id, payload.questions, start_index)
         test.total_marks = (test.total_marks or 0.0) + total_added
+        record_admin_audit(
+            db,
+            actor_user_id=current.id,
+            action="question.added",
+            target_type="test",
+            target_id=test_id,
+            details={"count": len(payload.questions)},
+            request=request,
+        )
         db.commit()
     except HTTPException:
         db.rollback()
@@ -371,8 +396,9 @@ def update_question(
     question_id: int,
     payload: QuestionIn,
     background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
@@ -402,6 +428,15 @@ def update_question(
     try:
         db.flush()
         test.total_marks = _sum_test_marks(db, test_id)
+        record_admin_audit(
+            db,
+            actor_user_id=current.id,
+            action="question.updated",
+            target_type="question",
+            target_id=question_id,
+            details={"test_id": test_id, "metadata_only": has_attempts},
+            request=request,
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -414,9 +449,10 @@ def update_question(
 @router.post("/tests/{test_id}/questions/upload-file", status_code=201)
 async def upload_questions_file(
     test_id: int,
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     await run_in_threadpool(_ensure_test_not_frozen_for_import, db, test_id)
 
@@ -425,8 +461,14 @@ async def upload_questions_file(
     )
     raw_questions = await run_in_threadpool(_parse_json_bytes, contents)
     validated = await run_in_threadpool(_validate_raw_questions, raw_questions)
+    client_ip = get_real_client_ip(request)[:45]
     imported_count, total_in_test = await run_in_threadpool(
-        _persist_imported_questions, db, test_id, validated
+        _persist_imported_questions,
+        db,
+        test_id,
+        validated,
+        actor_user_id=current.id,
+        client_ip=client_ip,
     )
 
     return {
@@ -440,12 +482,14 @@ async def upload_questions_file(
 async def upload_question_image(
     question_id: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     image: UploadFile = File(...),
     target: str = "question",
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     """Upload image for a question or option. target='question' or 'A'/'B'/'C'/'D'"""
+    client_ip = get_real_client_ip(request)[:45]
     normalized_target = _normalize_image_target(target)
     q = await run_in_threadpool(
         lambda: db.query(Question).filter(Question.id == question_id).first()
@@ -508,6 +552,15 @@ async def upload_question_image(
             )
             imgs[normalized_target] = result["url"]
             locked_q.option_images = imgs
+        record_admin_audit(
+            db,
+            actor_user_id=current.id,
+            action="question.image_updated",
+            target_type="question",
+            target_id=question_id,
+            details={"test_id": test_id, "target": normalized_target},
+            client_ip=client_ip,
+        )
         db.commit()
         return previous_public_id
 
@@ -527,9 +580,10 @@ async def upload_question_image(
 def delete_question_image(
     question_id: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     target: str = "question",
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     normalized_target = _normalize_image_target(target)
     q = db.query(Question).filter(Question.id == question_id).first()
@@ -556,6 +610,15 @@ def delete_question_image(
         q.option_images = imgs
 
     try:
+        record_admin_audit(
+            db,
+            actor_user_id=current.id,
+            action="question.image_deleted",
+            target_type="question",
+            target_id=question_id,
+            details={"test_id": q.test_id, "target": normalized_target},
+            request=request,
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -569,8 +632,9 @@ def delete_question(
     test_id: int,
     question_id: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     q = (
         db.query(Question)
@@ -622,6 +686,15 @@ def delete_question(
         if remaining_count == 0 and test.is_published:
             test.is_published = False
             reverted_to_draft = True
+        record_admin_audit(
+            db,
+            actor_user_id=current.id,
+            action="question.deleted",
+            target_type="question",
+            target_id=question_id,
+            details={"test_id": test_id, "reverted_to_draft": reverted_to_draft},
+            request=request,
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()

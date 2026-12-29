@@ -3,7 +3,7 @@ from fastapi_cache import FastAPICache
 from fastapi_cache.backends.inmemory import InMemoryBackend
 
 import app.core.csrf as csrf_module
-from app.core.limiter import limiter
+from app.core.limiter import limiter, login_account_throttle
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -19,8 +19,10 @@ def _fast_bcrypt():
 def _disable_rate_limiter():
     """Disable rate limiting during tests to prevent cross-test 429 errors."""
     limiter.enabled = False
+    login_account_throttle.clear_all()
     yield
     limiter.enabled = True
+    login_account_throttle.clear_all()
 
 
 @pytest.fixture(autouse=True)

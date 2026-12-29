@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import List
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
@@ -131,34 +131,42 @@ def _validate_cors_origins(origins: List[str]) -> None:
     _check_insecure_origins(origins)
 
 
+ALLOWED_JWT_ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})
+ALLOWED_COOKIE_SAMESITE_VALUES = frozenset({"lax", "strict", "none"})
+
+
 class Settings(BaseSettings):
     DATABASE_URL: str
     REDIS_URL: str = "redis://localhost:6379/0"
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 180
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=180, gt=0, le=1440)
     CORS_ORIGINS: str = ""
     FRONTEND_URL: str = "http://localhost:5173"
-    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    PASSWORD_RESET_EXPIRE_MINUTES: int = Field(default=30, ge=5, le=60)
     UPLOAD_DIR: str = "uploads"
     AUTH_COOKIE_NAME: str = "access_token"
     AUTH_COOKIE_SECURE: bool = True
     AUTH_COOKIE_SAMESITE: str = "none"
-    DB_POOL_SIZE: int = 5
-    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=100)
+    DB_MAX_OVERFLOW: int = Field(default=5, ge=0, le=100)
     CLOUDINARY_CLOUD_NAME: str = ""
     CLOUDINARY_API_KEY: str = ""
     CLOUDINARY_API_SECRET: str = ""
     PROXY_SHARED_SECRET: str = ""
+    # Explicit bootstrap secret required to register the first admin on an empty DB.
+    ADMIN_BOOTSTRAP_TOKEN: str = ""
+    ENABLE_API_DOCS: bool = False
+    ENABLE_LOCAL_UPLOADS: bool = False
     # Error monitoring. Empty SENTRY_DSN disables Sentry entirely (local dev, tests).
     SENTRY_DSN: str = ""
     SENTRY_ENVIRONMENT: str = "production"
     # Optional release/commit identifier shown on Sentry events. Hugging Face
     # Spaces does not expose the git SHA at runtime, so set it from the deploy step.
     SENTRY_RELEASE: str = ""
-    SENTRY_TRACES_SAMPLE_RATE: float = 0.1
+    SENTRY_TRACES_SAMPLE_RATE: float = Field(default=0.1, ge=0.0, le=1.0)
     # Continuous profiling requires a Sentry plan with profiling quota; off by default.
-    SENTRY_PROFILE_SESSION_SAMPLE_RATE: float = 0.0
+    SENTRY_PROFILE_SESSION_SAMPLE_RATE: float = Field(default=0.0, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _validate_secret_key(self) -> "Settings":
@@ -167,10 +175,41 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _validate_security_allowlists(self) -> "Settings":
+        algorithm = self.ALGORITHM.strip().upper()
+        if algorithm not in ALLOWED_JWT_ALGORITHMS:
+            raise ValueError(
+                f"ALGORITHM must be one of {sorted(ALLOWED_JWT_ALGORITHMS)}."
+            )
+        self.ALGORITHM = algorithm
+
+        samesite = self.AUTH_COOKIE_SAMESITE.strip().lower()
+        if samesite not in ALLOWED_COOKIE_SAMESITE_VALUES:
+            raise ValueError(
+                f"AUTH_COOKIE_SAMESITE must be one of {sorted(ALLOWED_COOKIE_SAMESITE_VALUES)}."
+            )
+        self.AUTH_COOKIE_SAMESITE = samesite
+
+        if samesite == "none" and not self.AUTH_COOKIE_SECURE:
+            raise ValueError(
+                "AUTH_COOKIE_SECURE must be True when AUTH_COOKIE_SAMESITE is 'none'."
+            )
+
+        sentry_env = self.SENTRY_ENVIRONMENT.strip()
+        if not sentry_env:
+            raise ValueError("SENTRY_ENVIRONMENT must not be blank.")
+        self.SENTRY_ENVIRONMENT = sentry_env
+        return self
+
+    @model_validator(mode="after")
     def _warn_short_proxy_shared_secret(self) -> "Settings":
         if self.PROXY_SHARED_SECRET and len(self.PROXY_SHARED_SECRET) < 32:
             logging.getLogger(__name__).warning(
                 "PROXY_SHARED_SECRET is shorter than 32 characters and should be rotated."
+            )
+        if self.ADMIN_BOOTSTRAP_TOKEN and len(self.ADMIN_BOOTSTRAP_TOKEN) < 32:
+            logging.getLogger(__name__).warning(
+                "ADMIN_BOOTSTRAP_TOKEN is shorter than 32 characters and should be rotated."
             )
         return self
 

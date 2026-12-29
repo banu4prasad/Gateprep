@@ -52,6 +52,7 @@ def admin_client():
         test = Test(title="Media cleanup", created_by=1, total_marks=0.0)
         db.add_all([admin, test])
         db.commit()
+        db.refresh(admin)
         db.refresh(test)
         test_id = test.id
     finally:

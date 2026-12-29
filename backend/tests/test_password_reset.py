@@ -89,13 +89,18 @@ class PasswordResetTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
-    def _create_reset_link(self):
-        response = self.admin_client.post(f"/admin/users/{self.user_id}/password-reset")
+    def _create_reset_link(self, admin_password: str = "adminsecret"):
+        response = self.admin_client.post(
+            f"/admin/users/{self.user_id}/password-reset",
+            json={"admin_password": admin_password},
+        )
         self.assertEqual(response.status_code, 200)
         return response.json()
 
     def _token_from_url(self, reset_url: str) -> str:
-        token = parse_qs(urlparse(reset_url).query).get("token", [None])[0]
+        parsed = urlparse(reset_url)
+        self.assertEqual(parsed.query, "")
+        token = parse_qs(parsed.fragment).get("token", [None])[0]
         self.assertTrue(token)
         return token
 
@@ -117,7 +122,7 @@ class PasswordResetTests(unittest.TestCase):
 
         reset_payload = self._create_reset_link()
         self.assertEqual(reset_payload["email"], "student@example.com")
-        self.assertTrue(reset_payload["reset_url"].startswith(f"{settings.FRONTEND_URL}/reset-password?"))
+        self.assertTrue(reset_payload["reset_url"].startswith(f"{settings.FRONTEND_URL}/reset-password#"))
         self.assertNotIn("token_hash", reset_payload)
 
         token = self._token_from_url(reset_payload["reset_url"])

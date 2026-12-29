@@ -1,6 +1,6 @@
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -137,6 +137,7 @@ def lb_env():
 def _cookies(user, session):
     sid = secrets.token_hex(16)
     user.current_session_id = sid
+    user.session_started_at = datetime.now(timezone.utc)
     session.commit()
     token = create_access_token(
         {

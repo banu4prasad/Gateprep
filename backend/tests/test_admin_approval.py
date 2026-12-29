@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -34,6 +35,7 @@ def client(db_session):
 def _auth_cookie(user, db_session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     db_session.commit()
     token = create_access_token({"sub": str(user.id), "role": user.role.value if hasattr(user.role, 'value') else user.role, "sid": session_id, "auth": "cookie"})
     return {settings.AUTH_COOKIE_NAME: token}
@@ -179,12 +181,12 @@ def test_non_admin_cannot_access_admin_routes(client, db_session, regular_user):
     assert response.status_code == 403
 
 def test_full_approval_workflow(client, db_session, admin_user):
-    client.post("/auth/register", json={"email": "new@test.com", "full_name": "New User", "password": "password123"})
+    client.post("/auth/register", json={"email": "new@test.com", "full_name": "New User", "password": "StrongP@ss99"})
     new_user = db_session.query(User).filter(User.email == "new@test.com").first()
     client.patch(f"/admin/users/{new_user.id}/status", json={"is_active": False}, cookies=_auth_cookie(admin_user, db_session))
-    assert client.post("/auth/login", json={"email": "new@test.com", "password": "password123"}).status_code == 401
+    assert client.post("/auth/login", json={"email": "new@test.com", "password": "StrongP@ss99"}).status_code == 401
     client.patch(f"/admin/users/{new_user.id}/status", json={"is_active": True}, cookies=_auth_cookie(admin_user, db_session))
-    response = client.post("/auth/login", json={"email": "new@test.com", "password": "password123"})
+    response = client.post("/auth/login", json={"email": "new@test.com", "password": "StrongP@ss99"})
     assert response.status_code == 200
 
 
@@ -235,7 +237,7 @@ def test_demoting_admin_revokes_their_session(client, db_session, admin_user):
     assert client.get("/auth/me", cookies=other_cookies).status_code == 401
 
 
-def test_approving_user_keeps_their_session(client, db_session, admin_user, regular_user):
+def test_approving_user_revokes_their_session(client, db_session, admin_user, regular_user):
     user_cookies = _auth_cookie(regular_user, db_session)
 
     response = client.patch(
@@ -244,7 +246,12 @@ def test_approving_user_keeps_their_session(client, db_session, admin_user, regu
         cookies=_auth_cookie(admin_user, db_session),
     )
     assert response.status_code == 200
-    assert client.get("/auth/me", cookies=user_cookies).status_code == 200
+    assert client.get("/auth/me", cookies=user_cookies).status_code == 401
+    db_session.refresh(regular_user)
+    assert regular_user.current_session_id is None
+    assert regular_user.session_started_at is None
+    assert regular_user.previous_session_id is None
+    assert regular_user.previous_session_expires_at is None
 
 
 def test_list_is_fresh_immediately_after_role_and_status_changes(client, db_session, admin_user, regular_user):

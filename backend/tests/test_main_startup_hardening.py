@@ -405,32 +405,20 @@ def test_ready_excluded_from_openapi_schema_paths():
     assert before_paths == after_paths == {"/health"}
 
 
-def test_docs_urls_disables_endpoints_for_non_local_frontend_and_keeps_local_defaults():
-    for local_url in (
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://[::1]:5173",
-    ):
-        assert main_module._docs_urls(local_url) == {}
-
-    for prod_url in (
-        "https://gateprep.vercel.app",
-        "http://localhost.attacker.com",
-        "",
-        "garbage",
-    ):
-        assert main_module._docs_urls(prod_url) == {
-            "docs_url": None,
-            "redoc_url": None,
-            "openapi_url": None,
-        }
+def test_docs_urls_respects_enable_api_docs_flag():
+    assert main_module._docs_urls(True) == {}
+    assert main_module._docs_urls(False) == {
+        "docs_url": None,
+        "redoc_url": None,
+        "openapi_url": None,
+    }
 
 
 def test_minimal_fastapi_app_respects_docs_urls_and_preserves_openapi_method():
     enabled = FastAPI(
         title="Enabled",
         version="1.0.0",
-        **main_module._docs_urls("http://localhost:5173"),
+        **main_module._docs_urls(True),
     )
 
     @enabled.get("/ping")
@@ -445,7 +433,7 @@ def test_minimal_fastapi_app_respects_docs_urls_and_preserves_openapi_method():
     disabled = FastAPI(
         title="Disabled",
         version="1.0.0",
-        **main_module._docs_urls("https://gateprep.vercel.app"),
+        **main_module._docs_urls(False),
     )
 
     @disabled.get("/ping")

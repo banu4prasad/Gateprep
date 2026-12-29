@@ -69,11 +69,15 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  window.location.hash = ''
   cleanup()
 })
 
 function renderPage(page: AuthPage): void {
-  const entry = page === 'reset' ? '/reset-password?token=token' : '/'
+  if (page === 'reset') {
+    window.location.hash = '#token=token'
+  }
+  const entry = page === 'reset' ? '/reset-password' : '/'
   const Page = page === 'login' ? LoginPage : page === 'register' ? RegisterPage : ResetPasswordPage
   render(<MemoryRouter initialEntries={[entry]}><Page /></MemoryRouter>)
 }

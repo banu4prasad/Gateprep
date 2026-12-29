@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ChangeEvent, CSSProperties, FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { ArrowLeft, Eye, EyeOff, KeyRound } from 'lucide-react'
 import { authAPI } from '../api/api'
@@ -13,10 +13,21 @@ import { Card, CardContent } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 
+function readTokenFromHash(): string {
+  const hash = window.location.hash.replace(/^#/, '')
+  if (!hash) return ''
+  return new URLSearchParams(hash).get('token')?.trim() || ''
+}
+
 export default function ResetPasswordPage() {
-  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const token = searchParams.get('token') || ''
+  const [token] = useState<string>(() => readTokenFromHash())
+
+  useEffect(() => {
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname)
+    }
+  }, [])
   const [form, setForm] = useState<{ password: string; confirm: string }>({ password: '', confirm: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)

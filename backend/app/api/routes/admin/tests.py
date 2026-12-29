@@ -2,7 +2,7 @@ import logging
 from collections.abc import Sequence
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ from app.services.cloudinary_service import (
     cloudinary_public_id_from_url,
     delete_image,
 )
-from .helpers import _test_has_attempts
+from .helpers import _test_has_attempts, record_admin_audit
 from .schemas import (
     AdminMessageOut,
     AdminTestCreateOut,
@@ -90,6 +90,7 @@ def get_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_admi
 @router.post("/tests", status_code=201, response_model=AdminTestCreateOut)
 def create_test(
     payload: TestCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current=Depends(require_admin),
 ):
@@ -110,6 +111,16 @@ def create_test(
         is_published=False,
     )
     db.add(test)
+    db.flush()
+    record_admin_audit(
+        db,
+        actor_user_id=current.id,
+        action="test.created",
+        target_type="test",
+        target_id=test.id,
+        details={"title": test.title},
+        request=request,
+    )
     db.commit()
     db.refresh(test)
 
@@ -125,8 +136,9 @@ def create_test(
 def update_test(
     test_id: int,
     payload: TestPatch,
+    request: Request,
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
@@ -161,6 +173,15 @@ def update_test(
     for key, val in update_data.items():
         if hasattr(test, key):
             setattr(test, key, val)
+    record_admin_audit(
+        db,
+        actor_user_id=current.id,
+        action="test.updated",
+        target_type="test",
+        target_id=test.id,
+        details={"fields": sorted(update_data.keys())},
+        request=request,
+    )
     db.commit()
     return {"message": "Updated", "is_published": test.is_published}
 
@@ -169,8 +190,9 @@ def update_test(
 def delete_test(
     test_id: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
-    _=Depends(require_admin),
+    current=Depends(require_admin),
 ):
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
@@ -212,7 +234,17 @@ def delete_test(
         .execution_options(synchronize_session=False)
     )
 
+    deleted_title = test.title
     db.delete(test)
+    record_admin_audit(
+        db,
+        actor_user_id=current.id,
+        action="test.deleted",
+        target_type="test",
+        target_id=test_id,
+        details={"title": deleted_title},
+        request=request,
+    )
     db.commit()
 
     # After commit and after the response: a Cloudinary failure or slow loop can

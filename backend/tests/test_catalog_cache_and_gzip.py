@@ -5,7 +5,7 @@ Entering TestClient(app) runs the lifespan, which initialises a fresh
 in-memory FastAPICache, so every test starts with an empty cache.
 """
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -70,6 +70,7 @@ def env():
 def _cookies(user, session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     session.commit()
     token = create_access_token(
         {"sub": str(user.id), "role": user.role.value, "sid": session_id, "auth": "cookie"}
@@ -85,19 +86,24 @@ def _titles(response):
 # --- GZip -------------------------------------------------------------------
 
 
-def test_large_json_is_gzipped_and_small_is_not():
-    with TestClient(app, base_url="https://testserver") as client:
-        big = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})
-        assert big.status_code == 200
-        assert big.headers.get("content-encoding") == "gzip"
-        assert big.json()["info"]["title"] == "GATE Prep Platform"  # decodes fine
+def test_large_json_is_gzipped_and_small_is_not(env):
+    client, session, _admin, aspirant, _pending, test = env
+    test.description = "x" * 2048
+    session.commit()
+    a = _cookies(aspirant, session)
 
-        small = client.get("/health", headers={"Accept-Encoding": "gzip"})
-        assert small.status_code == 200
-        assert "content-encoding" not in small.headers
+    big = client.get("/tests", cookies=a, headers={"Accept-Encoding": "gzip"})
+    assert big.status_code == 200
+    assert big.headers.get("content-encoding") == "gzip"
+    assert big.json()[0]["title"] == "Original title"  # decodes fine
 
-        plain = client.get("/openapi.json", headers={"Accept-Encoding": "identity"})
-        assert "content-encoding" not in plain.headers
+    small = client.get("/health", headers={"Accept-Encoding": "gzip"})
+    assert small.status_code == 200
+    assert "content-encoding" not in small.headers
+
+    plain = client.get("/tests", cookies=a, headers={"Accept-Encoding": "identity"})
+    assert plain.status_code == 200
+    assert "content-encoding" not in plain.headers
 
 
 # --- Catalog cache ----------------------------------------------------------

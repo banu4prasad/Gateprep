@@ -140,20 +140,26 @@ def post_practice_result_html(
         )
 
     score, total_marks, answer_details = _evaluate_submission(test, body.answers)
-    client_result_id = body.client_result_id or f"practice-{test.id}"
+    progress = _attempt_progress(db, current_user.id, test.id, previous_submission_count)
+    # Derive report metadata server-side rather than trusting client-supplied values.
+    safe_client_result_id = (
+        body.client_result_id
+        if body.client_result_id and re.fullmatch(r"practice-\d+", body.client_result_id)
+        else f"practice-{test.id}"
+    )
 
     payload = _result_payload(
-        attempt_id=client_result_id,
-        client_result_id=client_result_id,
-        attempt_number=body.attempt_number,
-        attempts_remaining=body.attempts_remaining,
+        attempt_id=safe_client_result_id,
+        client_result_id=safe_client_result_id,
+        attempt_number=max(2, progress["total_used"]),
+        attempts_remaining=max(0, MAX_REATTEMPTS + 1 - progress["total_used"]),
         counts_for_leaderboard=False,
         persisted=False,
         test=test,
         score=score,
         total_marks=total_marks,
-        submitted_at=body.submitted_at or datetime.now(timezone.utc),
-        tab_violations=body.tab_violations,
+        submitted_at=datetime.now(timezone.utc),
+        tab_violations=0,
         answer_details=answer_details,
         current_user=current_user,
         db=db,
