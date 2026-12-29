@@ -27,6 +27,7 @@ def test_health_includes_security_headers(monkeypatch):
 
 def test_local_docs_skips_strict_csp_and_hsts(monkeypatch):
     monkeypatch.setattr(settings, "FRONTEND_URL", "http://localhost:5173")
+    monkeypatch.setattr(settings, "ENABLE_API_DOCS", True)
     client = TestClient(app)
 
     response = client.get("/docs")

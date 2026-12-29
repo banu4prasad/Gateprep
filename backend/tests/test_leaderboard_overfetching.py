@@ -64,6 +64,7 @@ def client(db_session):
 def _auth_cookie(user, db_session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     db_session.commit()
     token = create_access_token(
         {
@@ -232,7 +233,8 @@ def test_leaderboard_returns_correct_ranks_and_scores(
         assert item["score"] == expected_scores[rank - 1]
         assert item["full_name"] == expected_names[rank - 1]
         assert item["total_marks"] == 5.0
-        assert item["is_current_user"] == (item["user_id"] == user3.id)
+        assert "user_id" not in item
+        assert item["is_current_user"] == (item["full_name"] == user3.full_name)
 
 
 def test_get_test_returns_404_for_unpublished_test(
@@ -364,11 +366,11 @@ def test_result_payload_populates_topper_details(
     assert data["rank"] == 3
     assert data["total_participants"] == 6
 
-    # Check topper section
+    # Check topper section (minimized PII: no user_id or full_name)
     topper = data["topper"]
     assert topper is not None
-    assert topper["user_id"] == users[0].id
-    assert topper["full_name"] == "User 1"
+    assert "user_id" not in topper
+    assert "full_name" not in topper
     assert topper["score"] == 5.0
     assert topper["total_marks"] == 5.0
 

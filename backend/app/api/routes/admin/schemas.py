@@ -1,8 +1,9 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -10,14 +11,22 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from app.core.security import MAX_BCRYPT_PASSWORD_BYTES, validate_bcrypt_password
 from app.models.models import QuestionType, UserRole
 from app.services.answer_utils import normalize_question_type, validate_answer_for_type
 
 class RoleUpdate(BaseModel):
-    role: str
+    role: UserRole
 
 class StatusUpdate(BaseModel):
     is_active: bool
+
+class PasswordResetCreateRequest(BaseModel):
+    admin_password: Annotated[
+        str,
+        Field(..., min_length=1, max_length=MAX_BCRYPT_PASSWORD_BYTES),
+        AfterValidator(validate_bcrypt_password),
+    ]
 
 class AdminUserOut(BaseModel):
     id: int
@@ -56,27 +65,27 @@ class PasswordResetOut(BaseModel):
     expires_at: datetime
 
 class TestCreate(BaseModel):
-    title: str = Field(...)
-    description: Optional[str] = None
-    duration_minutes: int = Field(180, gt=0)
+    title: str = Field(..., min_length=1, max_length=500)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    duration_minutes: int = Field(180, gt=0, le=360)
     series_id: Optional[int] = None
-    series_order: int = 0
-    category: Optional[str] = None
-    series_name: Optional[str] = None
-    test_type: Optional[str] = None
-    subject: Optional[str] = None
+    series_order: int = Field(0, ge=0, le=10000)
+    category: Optional[str] = Field(default=None, max_length=50)
+    series_name: Optional[str] = Field(default=None, max_length=50)
+    test_type: Optional[str] = Field(default=None, max_length=50)
+    subject: Optional[str] = Field(default=None, max_length=100)
 
 class TestPatch(BaseModel):
     series_id: Optional[int] = None
-    series_order: Optional[int] = None
-    title: Optional[str] = None
-    description: Optional[str] = None
-    duration_minutes: Optional[int] = Field(None, gt=0)
+    series_order: Optional[int] = Field(default=None, ge=0, le=10000)
+    title: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    duration_minutes: Optional[int] = Field(None, gt=0, le=360)
     is_published: Optional[bool] = None
-    category: Optional[str] = None
-    series_name: Optional[str] = None
-    test_type: Optional[str] = None
-    subject: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=50)
+    series_name: Optional[str] = Field(default=None, max_length=50)
+    test_type: Optional[str] = Field(default=None, max_length=50)
+    subject: Optional[str] = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def reject_null_required_fields(self):
@@ -189,15 +198,32 @@ class QuestionValidationMixin(BaseModel):
 
         return self
 
+MAX_QUESTION_TEXT_LENGTH = 20000
+MAX_OPTIONS_COUNT = 10
+MAX_OPTION_LENGTH = 5000
+MAX_QUESTION_MARKS = 100.0
+
+
 class QuestionIn(QuestionValidationMixin):
     question_type: str = "mcq"
-    question_text: str
-    options: List[str] = []
-    correct_answer: str
-    marks: float = Field(1.0, gt=0)
-    negative_marks: Optional[float] = Field(None, ge=0)
-    subject: Optional[str] = None
-    topic: Optional[str] = None
+    question_text: str = Field(..., min_length=1, max_length=MAX_QUESTION_TEXT_LENGTH)
+    options: List[str] = Field(default_factory=list, max_length=MAX_OPTIONS_COUNT)
+    correct_answer: str = Field(..., min_length=1, max_length=500)
+    marks: float = Field(1.0, gt=0, le=MAX_QUESTION_MARKS, allow_inf_nan=False)
+    negative_marks: Optional[float] = Field(
+        None, ge=0, le=MAX_QUESTION_MARKS, allow_inf_nan=False
+    )
+    subject: Optional[str] = Field(default=None, max_length=100)
+    topic: Optional[str] = Field(default=None, max_length=100)
+
+    @field_validator("options")
+    @classmethod
+    def validate_option_lengths(cls, value: List[str]):
+        if any(len(option) > MAX_OPTION_LENGTH for option in value):
+            raise ValueError(
+                f"each option must be at most {MAX_OPTION_LENGTH} characters"
+            )
+        return value
 
 MAX_BULK_QUESTIONS = 500
 
@@ -209,14 +235,16 @@ class QuestionFileImport(QuestionValidationMixin):
     model_config = ConfigDict(extra="forbid")
 
     question_type: QuestionType
-    question_text: str = Field(..., min_length=1)
-    options: List[str] = Field(default_factory=list)
-    correct_answer: str = Field(..., min_length=1)
-    marks: float = Field(1.0, gt=0)
-    negative_marks: Optional[float] = Field(None, ge=0)
-    order_index: Optional[int] = None
-    subject: Optional[str] = None
-    topic: Optional[str] = None
+    question_text: str = Field(..., min_length=1, max_length=MAX_QUESTION_TEXT_LENGTH)
+    options: List[str] = Field(default_factory=list, max_length=MAX_OPTIONS_COUNT)
+    correct_answer: str = Field(..., min_length=1, max_length=500)
+    marks: float = Field(1.0, gt=0, le=MAX_QUESTION_MARKS, allow_inf_nan=False)
+    negative_marks: Optional[float] = Field(
+        None, ge=0, le=MAX_QUESTION_MARKS, allow_inf_nan=False
+    )
+    order_index: Optional[int] = Field(default=None, ge=0, le=10000)
+    subject: Optional[str] = Field(default=None, max_length=100)
+    topic: Optional[str] = Field(default=None, max_length=100)
 
     @field_validator("question_text", "correct_answer")
     @classmethod
@@ -243,6 +271,10 @@ class QuestionFileImport(QuestionValidationMixin):
             raise ValueError("options must be a JSON list")
         if any(not isinstance(option, str) for option in value):
             raise ValueError("options must contain only strings")
+        if any(len(option) > MAX_OPTION_LENGTH for option in value):
+            raise ValueError(
+                f"each option must be at most {MAX_OPTION_LENGTH} characters"
+            )
         return value
 
     @field_validator("marks", "negative_marks", mode="before")

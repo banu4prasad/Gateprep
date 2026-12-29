@@ -1,0 +1,54 @@
+name: DAST Scan (OWASP ZAP)
+
+on:
+  schedule:
+    - cron: "15 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zap-local-compose:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Start local Docker Compose stack
+        run: |
+          docker compose up -d --build
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/health
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:5173/
+
+      - name: Export OpenAPI schema for ZAP API scan
+        run: |
+          docker compose exec -T backend python -m app.scripts.export_openapi --out /tmp/openapi.json
+          docker compose cp backend:/tmp/openapi.json ./openapi.json
+
+      - name: ZAP Baseline Scan (frontend)
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://127.0.0.1:5173
+          rules_file_name: .zap/rules.tsv
+          cmd_options: -a -j
+          allow_issue_writing: false
+          fail_action: true
+          artifact_name: zap-baseline-report
+
+      - name: ZAP API Scan (backend OpenAPI)
+        uses: zaproxy/action-api-scan@5158fe4d9d8fcc75ea204db81317cce7f9e5453d # v0.10.0
+        with:
+          target: openapi.json
+          format: openapi
+          rules_file_name: .zap/rules.tsv
+          cmd_options: -a -j -O http://127.0.0.1:8000
+          allow_issue_writing: false
+          fail_action: true
+          artifact_name: zap-api-report
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: |
+          rm -f ./openapi.json
+          docker compose down -v

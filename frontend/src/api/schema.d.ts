@@ -262,7 +262,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh Token
-         * @description Refresh the access token without invalidating in-flight requests.
+         * @description Rotate session ID on refresh with a 60s grace window and 14-day max lifetime.
          */
         post: operations["refresh_token_auth_refresh_post"];
         delete?: never;
@@ -411,7 +411,7 @@ export interface paths {
         };
         /**
          * List Series
-         * @description List all available test series with their test counts.
+         * @description List available test series with published tests (admins also see empty series).
          */
         get: operations["list_series_series_get"];
         put?: never;
@@ -1000,8 +1000,6 @@ export interface components {
             tab_violations: number | null;
             /** Total Marks */
             total_marks: number | null;
-            /** User Id */
-            user_id: number;
         };
         /** LeaderboardResponse */
         LeaderboardResponse: {
@@ -1089,6 +1087,11 @@ export interface components {
             submitted_at: string | null;
             /** Total Marks */
             total_marks: number | null;
+        };
+        /** PasswordResetCreateRequest */
+        PasswordResetCreateRequest: {
+            /** Admin Password */
+            admin_password: string;
         };
         /** PasswordResetOut */
         PasswordResetOut: {
@@ -1280,11 +1283,8 @@ export interface components {
             marks: number;
             /** Negative Marks */
             negative_marks?: number | null;
-            /**
-             * Options
-             * @default []
-             */
-            options: string[];
+            /** Options */
+            options?: string[];
             /** Question Text */
             question_text: string;
             /**
@@ -1309,6 +1309,8 @@ export interface components {
         };
         /** RegisterRequest */
         RegisterRequest: {
+            /** Bootstrap Token */
+            bootstrap_token?: string | null;
             /**
              * Email
              * Format: email
@@ -1373,21 +1375,16 @@ export interface components {
         };
         /** ResultTopperResponse */
         ResultTopperResponse: {
-            /** Full Name */
-            full_name: string;
             /** Percentage */
             percentage: number;
             /** Score */
             score: number | null;
             /** Total Marks */
             total_marks: number | null;
-            /** User Id */
-            user_id: number;
         };
         /** RoleUpdate */
         RoleUpdate: {
-            /** Role */
-            role: string;
+            role: components["schemas"]["UserRole"];
         };
         /** RoleUpdateOut */
         RoleUpdateOut: {
@@ -2050,7 +2047,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetCreateRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -27,7 +27,7 @@ jobs:
         if: ${{ env.SENTRY_AUTH_TOKEN == '' || env.SENTRY_ORG == '' }}
         run: echo "::warning::SENTRY_AUTH_TOKEN / SENTRY_ORG secrets are not set; skipping Sentry release."
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: ${{ env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' }}
         with:
           # Full history so Sentry can attach the commit range to the release.
@@ -35,7 +35,7 @@ jobs:
 
       - name: Create Sentry release (backend)
         if: ${{ env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' }}
-        uses: getsentry/action-release@v3
+        uses: getsentry/action-release@83a53cd388fe80bdcb17f99958e3639774b6df01 # v3
         env:
           SENTRY_PROJECT: gateprep-backend
         with:
@@ -43,7 +43,7 @@ jobs:
 
       - name: Create Sentry release (frontend)
         if: ${{ env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' }}
-        uses: getsentry/action-release@v3
+        uses: getsentry/action-release@83a53cd388fe80bdcb17f99958e3639774b6df01 # v3
         env:
           SENTRY_PROJECT: gateprep-frontend
         with:

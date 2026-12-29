@@ -1,3 +1,4 @@
+import hmac
 from datetime import datetime, timezone
 from typing import Annotated, Literal, Optional, TypeGuard, cast
 
@@ -14,18 +15,24 @@ from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstrain
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import (
+    clear_user_session,
+    get_current_user,
+    is_session_token_valid,
+)
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.limiter import get_real_client_ip, limiter
+from app.core.limiter import get_real_client_ip, limiter, login_account_throttle
 from app.core.security import (
     MAX_BCRYPT_PASSWORD_BYTES,
+    SESSION_ROTATION_GRACE_PERIOD,
     create_access_token,
     decode_token,
     generate_session_id,
     hash_password,
     hash_reset_token,
     validate_bcrypt_password,
+    validate_password_strength,
     verify_password,
 )
 from app.models.models import PasswordResetToken, User, UserRole
@@ -58,6 +65,7 @@ class RegisterRequest(BaseModel):
         StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
     ]
     password: BcryptPassword
+    bootstrap_token: Optional[str] = Field(default=None, max_length=256)
 
 
 class LoginRequest(BaseModel):
@@ -149,8 +157,12 @@ def create_token_for_session(user: User, session_id: str) -> str:
 def create_token_for_user(
     user: User, db: Session, request: Optional[Request] = None
 ) -> str:
+    now = _utcnow()
     session_id = generate_session_id()
     user.current_session_id = session_id
+    user.session_started_at = now
+    user.previous_session_id = None
+    user.previous_session_expires_at = None
     if request is not None:
         user.current_ip = get_real_client_ip(request)[:45]
     db.commit()
@@ -195,13 +207,33 @@ def _lock_registration_bootstrap(db: Session) -> None:
 
 
 def _create_registered_user(db: Session, payload: RegisterRequest) -> User:
-    if len(payload.password) < 8:
-        raise HTTPException(
-            status_code=400, detail="Password must be at least 8 characters"
-        )
+    try:
+        validate_password_strength(payload.password, email=payload.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     hashed_password = hash_password(payload.password)
     _lock_registration_bootstrap(db)
+
+    admin_exists = (
+        db.query(User.id).filter(User.role == UserRole.admin).first() is not None
+    )
+    role = UserRole.user
+    if payload.bootstrap_token is not None:
+        configured = settings.ADMIN_BOOTSTRAP_TOKEN
+        if (
+            not configured
+            or admin_exists
+            or not hmac.compare_digest(
+                payload.bootstrap_token.encode("utf-8"),
+                configured.encode("utf-8"),
+            )
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Admin bootstrap is not allowed",
+            )
+        role = UserRole.admin
 
     if db.query(User).filter(User.email == payload.email).first():
         raise HTTPException(
@@ -209,12 +241,11 @@ def _create_registered_user(db: Session, payload: RegisterRequest) -> User:
             detail="Unable to create account. Please try a different email.",
         )
 
-    is_first = db.query(User).count() == 0
     user = User(
         email=payload.email,
         full_name=payload.full_name,
         hashed_password=hashed_password,
-        role=UserRole.admin if is_first else UserRole.user,
+        role=role,
     )
     db.add(user)
     db.commit()
@@ -257,17 +288,27 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    retry_after = login_account_throttle.check_blocked(payload.email)
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     user = db.query(User).filter(User.email == payload.email).first()
     valid_credentials = _is_valid_credentials(user, payload.password)
     if user is None or not valid_credentials or not user.is_active:
+        login_account_throttle.record_failure(payload.email)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
+    login_account_throttle.reset(payload.email)
     _set_auth_cookie(response, create_token_for_user(user, db, request))
     return _auth_user_response(user)
 
 
 def _invalidate_session(db: Session, token: str) -> None:
-    """Decode a token and rotate the user's session ID to invalidate it."""
+    """Decode a token and clear all active/grace session fields on the user."""
     payload = decode_token(token)
     if not payload:
         return
@@ -282,8 +323,13 @@ def _invalidate_session(db: Session, token: str) -> None:
     if not user:
         return
 
-    if not session_id or user.current_session_id == session_id:
-        user.current_session_id = generate_session_id()
+    if not session_id:
+        clear_user_session(user)
+        db.commit()
+        return
+    is_valid, _ = is_session_token_valid(user, session_id)
+    if is_valid:
+        clear_user_session(user)
         db.commit()
 
 
@@ -316,20 +362,10 @@ def _extract_user_id(payload: dict) -> int:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
-def _is_session_still_valid(user: Optional[User], session_id: Optional[str]) -> bool:
-    """True if the user exists, a session id was presented, and it matches
-    the user's current (live) session id."""
-    return (
-        user is not None
-        and bool(session_id)
-        and user.current_session_id == session_id
-    )
-
-
 @router.post("/refresh", response_model=AuthUserResponse)
 @limiter.limit("10/minute")
 def refresh_token(request: Request, response: Response, db: Session = Depends(get_db)):
-    """Refresh the access token without invalidating in-flight requests."""
+    """Rotate session ID on refresh with a 60s grace window and 14-day max lifetime."""
     token = request.cookies.get(settings.AUTH_COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -341,15 +377,33 @@ def refresh_token(request: Request, response: Response, db: Session = Depends(ge
     user_id = _extract_user_id(payload)
     session_id = payload.get("sid")
 
-    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
-    if (
-        user is None
-        or not isinstance(session_id, str)
-        or not _is_session_still_valid(user, session_id)
-    ):
+    user = (
+        db.query(User)
+        .filter(User.id == user_id, User.is_active.is_(True))
+        .with_for_update()
+        .first()
+    )
+    now = _utcnow()
+    is_valid, is_grace_previous = is_session_token_valid(
+        user, session_id if isinstance(session_id, str) else None, now=now
+    )
+    if user is None or not is_valid:
         raise HTTPException(status_code=401, detail="Session expired")
 
-    _set_auth_cookie(response, create_token_for_session(user, session_id))
+    if is_grace_previous:
+        # Concurrent multi-tab refresh hit the grace window: reuse the already
+        # rotated current_session_id instead of rotating again.
+        if not user.current_session_id:
+            raise HTTPException(status_code=401, detail="Session expired")
+        active_session_id = user.current_session_id
+    else:
+        user.previous_session_id = user.current_session_id
+        user.previous_session_expires_at = now + SESSION_ROTATION_GRACE_PERIOD
+        active_session_id = generate_session_id()
+        user.current_session_id = active_session_id
+        db.commit()
+
+    _set_auth_cookie(response, create_token_for_session(user, active_session_id))
     return _auth_user_response(user)
 
 
@@ -361,10 +415,10 @@ def _validate_reset_input(payload: ResetPasswordRequest) -> str:
     token = payload.token.strip()
     if not token:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")
-    if len(payload.password) < 8:
-        raise HTTPException(
-            status_code=400, detail="Password must be at least 8 characters"
-        )
+    try:
+        validate_password_strength(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return token
 
 
@@ -399,8 +453,7 @@ def _apply_password_reset(
     """Update the user's password, invalidate sessions, and consume all tokens."""
     now = _utcnow()
     user.hashed_password = hash_password(new_password)
-    user.current_session_id = None
-    user.current_ip = None
+    clear_user_session(user)
     reset_token.used_at = now
     (
         db.query(PasswordResetToken)
@@ -426,7 +479,13 @@ def reset_password(
     if not user:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")
 
+    try:
+        validate_password_strength(payload.password, email=user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     _apply_password_reset(db, user, reset_token, payload.password)
+    login_account_throttle.reset(user.email)
 
     return {"message": "Password reset successful. Please sign in."}
 

@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -33,11 +34,13 @@ def client(db_session):
         yield c
     fastapi_app.dependency_overrides.clear()
 
-def test_register_first_user_becomes_admin(client, db_session):
+def test_register_first_user_becomes_admin_with_bootstrap_token(client, db_session, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_BOOTSTRAP_TOKEN", "bootstrap-secret-1234567890-abcdef12")
     response = client.post("/auth/register", json={
         "email": "admin@test.com",
         "full_name": "Admin User",
-        "password": "password123"
+        "password": "StrongP@ss99",
+        "bootstrap_token": "bootstrap-secret-1234567890-abcdef12",
     })
     assert response.status_code == 200
     assert response.json()["role"] == UserRole.admin.value
@@ -53,7 +56,7 @@ def test_registration_bootstrap_lock_restarts_after_implicit_sqlite_transaction(
     user = User(
         email="locked@test.com",
         full_name="Locked User",
-        hashed_password=hash_password("password123"),
+        hashed_password=hash_password("StrongP@ss99"),
         role=UserRole.admin,
     )
     db_session.add(user)
@@ -63,23 +66,23 @@ def test_registration_bootstrap_lock_restarts_after_implicit_sqlite_transaction(
 
 
 def test_register_second_user_becomes_user(client, db_session):
-    client.post("/auth/register", json={"email": "first@test.com", "full_name": "First", "password": "password123"})
+    client.post("/auth/register", json={"email": "first@test.com", "full_name": "First", "password": "StrongP@ss99"})
     response = client.post("/auth/register", json={
         "email": "user@test.com",
         "full_name": "Regular User",
-        "password": "password123"
+        "password": "StrongP@ss99"
     })
     assert response.status_code == 200
     assert response.json()["role"] == UserRole.user.value
 
 def test_login_successful(client, db_session):
-    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "password123"})
-    response = client.post("/auth/login", json={"email": "test@test.com", "password": "password123"})
+    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "StrongP@ss99"})
+    response = client.post("/auth/login", json={"email": "test@test.com", "password": "StrongP@ss99"})
     assert response.status_code == 200
     assert "access_token" in response.cookies
 
 def test_login_wrong_password(client, db_session):
-    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "password123"})
+    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "StrongP@ss99"})
     response = client.post("/auth/login", json={"email": "test@test.com", "password": "wrongpassword"})
     assert response.status_code == 401
 
@@ -98,16 +101,16 @@ def test_unknown_user_login_verifies_dummy_password(monkeypatch):
     ]
 
 def test_login_inactive_user(client, db_session):
-    user = User(email="inactive@test.com", full_name="Inactive", hashed_password=hash_password("password123"), role=UserRole.user, is_active=False)
+    user = User(email="inactive@test.com", full_name="Inactive", hashed_password=hash_password("StrongP@ss99"), role=UserRole.user, is_active=False)
     db_session.add(user)
     db_session.commit()
-    response = client.post("/auth/login", json={"email": "inactive@test.com", "password": "password123"})
+    response = client.post("/auth/login", json={"email": "inactive@test.com", "password": "StrongP@ss99"})
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid email or password"
 
 def test_protected_route_access(client, db_session):
-    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "password123"})
-    client.post("/auth/login", json={"email": "test@test.com", "password": "password123"})
+    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "StrongP@ss99"})
+    client.post("/auth/login", json={"email": "test@test.com", "password": "StrongP@ss99"})
     response = client.get("/auth/me")
     assert response.status_code == 200
     assert response.json()["email"] == "test@test.com"
@@ -124,15 +127,15 @@ def test_protected_route_rejects_garbage_token(client):
 
 
 def test_logout_flow(client, db_session):
-    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "password123"})
-    client.post("/auth/login", json={"email": "test@test.com", "password": "password123"})
+    client.post("/auth/register", json={"email": "test@test.com", "full_name": "Test", "password": "StrongP@ss99"})
+    client.post("/auth/login", json={"email": "test@test.com", "password": "StrongP@ss99"})
     response = client.post("/auth/logout")
     assert response.status_code == 200
     me_response = client.get("/auth/me")
     assert me_response.status_code == 401
     
 def test_stale_session_is_rejected(client, db_session):
-    user = User(email="stale@test.com", full_name="Stale", hashed_password=hash_password("password123"), role=UserRole.user, is_active=True, current_session_id="session-A")
+    user = User(email="stale@test.com", full_name="Stale", hashed_password=hash_password("StrongP@ss99"), role=UserRole.user, is_active=True, current_session_id="session-A", session_started_at=datetime.now(timezone.utc))
     db_session.add(user)
     db_session.commit()
     token = create_access_token({"sub": str(user.id), "role": user.role.value, "sid": "session-B", "auth": "cookie"})
@@ -141,8 +144,8 @@ def test_stale_session_is_rejected(client, db_session):
     assert response.status_code == 401
 
 def test_login_rotates_session_invalidating_previous_token(client, db_session):
-    client.post("/auth/register", json={"email": "rotate@test.com", "full_name": "Rotate", "password": "password123"})
-    first_login = client.post("/auth/login", json={"email": "rotate@test.com", "password": "password123"})
+    client.post("/auth/register", json={"email": "rotate@test.com", "full_name": "Rotate", "password": "StrongP@ss99"})
+    first_login = client.post("/auth/login", json={"email": "rotate@test.com", "password": "StrongP@ss99"})
     assert first_login.status_code == 200
     first_cookie = client.cookies.get(settings.AUTH_COOKIE_NAME)
     assert first_cookie is not None
@@ -150,7 +153,7 @@ def test_login_rotates_session_invalidating_previous_token(client, db_session):
 
     # Second login must rotate the session id, invalidating the first token.
     client.cookies.clear()
-    second_login = client.post("/auth/login", json={"email": "rotate@test.com", "password": "password123"})
+    second_login = client.post("/auth/login", json={"email": "rotate@test.com", "password": "StrongP@ss99"})
     assert second_login.status_code == 200
     second_cookie = client.cookies.get(settings.AUTH_COOKIE_NAME)
     assert second_cookie is not None
@@ -173,8 +176,8 @@ def test_failed_token_issuance_rolls_session_forward(client, db_session, monkeyp
     the session id again so the user is not silently logged out from their old session."""
     from app.api.routes import auth as auth_module
 
-    client.post("/auth/register", json={"email": "rollback@test.com", "full_name": "Rollback", "password": "password123"})
-    initial_login = client.post("/auth/login", json={"email": "rollback@test.com", "password": "password123"})
+    client.post("/auth/register", json={"email": "rollback@test.com", "full_name": "Rollback", "password": "StrongP@ss99"})
+    initial_login = client.post("/auth/login", json={"email": "rollback@test.com", "password": "StrongP@ss99"})
     assert initial_login.status_code == 200
     initial_cookie = client.cookies.get(settings.AUTH_COOKIE_NAME)
     initial_session = decode_token(initial_cookie)["sid"]
@@ -185,7 +188,7 @@ def test_failed_token_issuance_rolls_session_forward(client, db_session, monkeyp
     monkeypatch.setattr(auth_module, "create_token_for_session", _boom)
 
     with pytest.raises(RuntimeError):
-        client.post("/auth/login", json={"email": "rollback@test.com", "password": "password123"})
+        client.post("/auth/login", json={"email": "rollback@test.com", "password": "StrongP@ss99"})
 
     # The user must not still be pinned to the prior session (which would leave
     # them with a working session even though login just raised).
@@ -210,7 +213,7 @@ def test_register_rejects_invalid_full_name(client, db_session, bad_name):
         json={
             "email": "invalidname@test.com",
             "full_name": bad_name,
-            "password": "password123",
+            "password": "StrongP@ss99",
         },
     )
     assert response.status_code == 422
@@ -222,7 +225,7 @@ def test_register_strips_full_name_and_allows_100_chars(client, db_session):
         json={
             "email": "bob@test.com",
             "full_name": "  Bob  ",
-            "password": "password123",
+            "password": "StrongP@ss99",
         },
     )
     assert response.status_code == 200
@@ -236,7 +239,7 @@ def test_register_strips_full_name_and_allows_100_chars(client, db_session):
         json={
             "email": "maxname@test.com",
             "full_name": max_name,
-            "password": "password123",
+            "password": "StrongP@ss99",
         },
     )
     assert max_response.status_code == 200
@@ -265,7 +268,7 @@ def test_auth_response_models_in_openapi_and_me_shape(client, db_session):
     assert logout_schema_ref.startswith("#/components/schemas/")
     assert reset_schema_ref.startswith("#/components/schemas/")
 
-    client.post("/auth/register", json={"email": "me@test.com", "full_name": "Me User", "password": "password123"})
+    client.post("/auth/register", json={"email": "me@test.com", "full_name": "Me User", "password": "StrongP@ss99"})
     me_resp = client.get("/auth/me")
     assert me_resp.status_code == 200
     assert set(me_resp.json().keys()) == {
@@ -290,7 +293,7 @@ def test_register_normalizes_email_and_allows_case_insensitive_login(client, db_
         json={
             "email": "Alice@Test.com",
             "full_name": "Alice",
-            "password": "password123",
+            "password": "StrongP@ss99",
         },
     )
     assert reg_resp.status_code == 200
@@ -302,7 +305,7 @@ def test_register_normalizes_email_and_allows_case_insensitive_login(client, db_
     client.cookies.clear()
     lower_login = client.post(
         "/auth/login",
-        json={"email": "alice@test.com", "password": "password123"},
+        json={"email": "alice@test.com", "password": "StrongP@ss99"},
     )
     assert lower_login.status_code == 200
     assert lower_login.json()["email"] == "alice@test.com"
@@ -310,7 +313,7 @@ def test_register_normalizes_email_and_allows_case_insensitive_login(client, db_
     client.cookies.clear()
     upper_login = client.post(
         "/auth/login",
-        json={"email": "ALICE@TEST.COM", "password": "password123"},
+        json={"email": "ALICE@TEST.COM", "password": "StrongP@ss99"},
     )
     assert upper_login.status_code == 200
     assert upper_login.json()["email"] == "alice@test.com"
@@ -322,7 +325,7 @@ def test_register_rejects_duplicate_email_with_different_casing(client, db_sessi
         json={
             "email": "Alice@Test.com",
             "full_name": "Alice",
-            "password": "password123",
+            "password": "StrongP@ss99",
         },
     )
     assert first.status_code == 200
@@ -333,7 +336,7 @@ def test_register_rejects_duplicate_email_with_different_casing(client, db_sessi
             json={
                 "email": duplicate_email,
                 "full_name": "Another Alice",
-                "password": "password123",
+                "password": "StrongP@ss99",
             },
         )
         assert dup_resp.status_code == 400
@@ -350,7 +353,7 @@ def test_user_model_enforces_case_insensitive_unique_email_index(db_session):
         User(
             email="Direct@Test.com",
             full_name="Direct One",
-            hashed_password=hash_password("password123"),
+            hashed_password=hash_password("StrongP@ss99"),
             role=UserRole.user,
         )
     )
@@ -360,7 +363,7 @@ def test_user_model_enforces_case_insensitive_unique_email_index(db_session):
         User(
             email="direct@test.com",
             full_name="Direct Two",
-            hashed_password=hash_password("password123"),
+            hashed_password=hash_password("StrongP@ss99"),
             role=UserRole.user,
         )
     )
@@ -379,7 +382,7 @@ def test_login_and_register_record_trusted_real_client_ip(
         json={
             "email": "ipcheck@test.com",
             "full_name": "IP Check",
-            "password": "password123",
+            "password": "StrongP@ss99",
         },
         headers={
             "x-proxy-secret": "proxy-secret-123",
@@ -393,7 +396,7 @@ def test_login_and_register_record_trusted_real_client_ip(
 
     login_resp = client.post(
         "/auth/login",
-        json={"email": "ipcheck@test.com", "password": "password123"},
+        json={"email": "ipcheck@test.com", "password": "StrongP@ss99"},
         headers={
             "x-proxy-secret": "wrong-secret",
             "x-client-ip": "198.51.100.99",
@@ -406,7 +409,7 @@ def test_login_and_register_record_trusted_real_client_ip(
 
     ipv6_resp = client.post(
         "/auth/login",
-        json={"email": "ipcheck@test.com", "password": "password123"},
+        json={"email": "ipcheck@test.com", "password": "StrongP@ss99"},
         headers={
             "x-proxy-secret": "proxy-secret-123",
             "x-client-ip": "2001:0db8:abcd:1234:cafe:babe:0000:0099",
@@ -418,7 +421,7 @@ def test_login_and_register_record_trusted_real_client_ip(
 
     invalid_xff_resp = client.post(
         "/auth/login",
-        json={"email": "ipcheck@test.com", "password": "password123"},
+        json={"email": "ipcheck@test.com", "password": "StrongP@ss99"},
         headers={"x-forwarded-for": "198.51.100.99, not-an-ip"},
     )
     assert invalid_xff_resp.status_code == 200

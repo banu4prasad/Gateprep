@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import pytest
 import secrets
 from fastapi.testclient import TestClient
@@ -35,6 +36,7 @@ def client(db_session):
 def _auth_cookie(user, db_session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     db_session.commit()
     token = create_access_token({"sub": str(user.id), "role": user.role.value if hasattr(user.role, 'value') else user.role, "sid": session_id, "auth": "cookie"})
     return {settings.AUTH_COOKIE_NAME: token}
@@ -333,3 +335,38 @@ def test_list_series_completed_count_ignores_standalone_tests(
     data = resp.json()
     assert len(data) == 1
     assert data[0]["completed_count"] == 0
+
+
+def test_empty_and_draft_only_series_hidden_from_public_and_aspirants_only(
+    client, db_session, sample_series, admin_user, aspirant_user
+):
+    empty_series = TestSeries(title="Empty Draft Series", created_by=admin_user.id)
+    draft_only_series = TestSeries(title="Draft Only Series", created_by=admin_user.id)
+    db_session.add_all([empty_series, draft_only_series])
+    db_session.commit()
+    db_session.add(
+        Test(
+            title="Hidden Draft",
+            series_id=draft_only_series.id,
+            is_published=False,
+            duration_minutes=30,
+            total_marks=10,
+            created_by=admin_user.id,
+        )
+    )
+    db_session.commit()
+
+    unauth_titles = [s["title"] for s in client.get("/series").json()]
+    assert unauth_titles == ["Test Series 1"]
+
+    aspirant_cookies = _auth_cookie(aspirant_user, db_session)
+    aspirant_titles = [s["title"] for s in client.get("/series", cookies=aspirant_cookies).json()]
+    assert aspirant_titles == ["Test Series 1"]
+    assert client.get(f"/series/{empty_series.id}/tests", cookies=aspirant_cookies).status_code == 404
+    assert client.get(f"/series/{draft_only_series.id}/tests", cookies=aspirant_cookies).status_code == 404
+
+    admin_cookies = _auth_cookie(admin_user, db_session)
+    admin_titles = {s["title"] for s in client.get("/series", cookies=admin_cookies).json()}
+    assert admin_titles == {"Test Series 1", "Empty Draft Series", "Draft Only Series"}
+    assert client.get(f"/series/{empty_series.id}/tests", cookies=admin_cookies).status_code == 200
+    assert client.get(f"/series/{draft_only_series.id}/tests", cookies=admin_cookies).status_code == 200

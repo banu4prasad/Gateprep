@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_optional_current_user, require_admin, require_aspirant
 from app.core.cache_utils import clear_catalog_cache_after_write
 from app.core.database import get_db
-from app.models.models import Question, Test, TestAttempt, TestSeries, TestStatus
+from app.models.models import Question, Test, TestAttempt, TestSeries, TestStatus, UserRole
 
 router = APIRouter(prefix="/series", tags=["Test Series"])
 
@@ -136,10 +136,12 @@ def _get_completed_tests_subquery(db: Session, user_id: int):
     )
 
 
-def _fetch_series_for_user(db: Session, user_id: int) -> list[dict]:
+def _fetch_series_for_user(
+    db: Session, user_id: int, *, include_empty: bool = False
+) -> list[dict]:
     """Fetches series with test counts and completed test counts for an authenticated user."""
     completed_subquery = _get_completed_tests_subquery(db, user_id)
-    results = (
+    query = (
         db.query(
             TestSeries,
             func.count(Test.id).label("test_count"),
@@ -152,9 +154,10 @@ def _fetch_series_for_user(db: Session, user_id: int) -> list[dict]:
         )
         .outerjoin(completed_subquery, completed_subquery.c.series_id == TestSeries.id)
         .group_by(TestSeries.id, completed_subquery.c.completed_count)
-        .order_by(TestSeries.created_at.desc())
-        .all()
     )
+    if not include_empty:
+        query = query.having(func.count(Test.id) > 0)
+    results = query.order_by(TestSeries.created_at.desc()).all()
 
     return [
         {
@@ -170,13 +173,14 @@ def _fetch_series_for_user(db: Session, user_id: int) -> list[dict]:
 
 
 def _fetch_series_unauth(db: Session) -> list[dict]:
-    """Fetches series with test counts for an unauthenticated user."""
+    """Fetches series with at least one published test for an unauthenticated user."""
     results = (
         db.query(TestSeries, func.count(Test.id).label("test_count"))
         .outerjoin(
             Test, (Test.series_id == TestSeries.id) & (Test.is_published.is_(True))
         )
         .group_by(TestSeries.id)
+        .having(func.count(Test.id) > 0)
         .order_by(TestSeries.created_at.desc())
         .all()
     )
@@ -198,9 +202,13 @@ def _fetch_series_unauth(db: Session) -> list[dict]:
 def list_series(
     db: Session = Depends(get_db), current_user=Depends(get_optional_current_user)
 ):
-    """List all available test series with their test counts."""
+    """List available test series with published tests (admins also see empty series)."""
     if current_user:
-        return _fetch_series_for_user(db, current_user.id)
+        return _fetch_series_for_user(
+            db,
+            current_user.id,
+            include_empty=(current_user.role == UserRole.admin),
+        )
     return _fetch_series_unauth(db)
 
 
@@ -250,6 +258,8 @@ def get_series_tests(
         .order_by(Test.series_order.asc(), Test.id.asc())
         .all()
     )
+    if not results and current_user.role != UserRole.admin:
+        raise HTTPException(status_code=404, detail="Series not found")
 
     return _build_series_tests_response(series, results)
 

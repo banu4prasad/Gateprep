@@ -110,15 +110,15 @@ class AuthCookieTests(unittest.TestCase):
         db = self.SessionLocal()
         try:
             user = db.query(User).filter(User.id == self.user_id).one()
-            # Logout rotates the session id rather than nulling it out, so the
-            # previously issued token is no longer valid even though a fresh
-            # session id is stored.
-            self.assertIsNotNone(user.current_session_id)
-            self.assertNotEqual(user.current_session_id, original_session_id)
+            self.assertIsNone(user.current_session_id)
+            self.assertIsNone(user.session_started_at)
+            self.assertIsNone(user.previous_session_id)
+            self.assertIsNone(user.previous_session_expires_at)
+            self.assertIsNone(user.current_ip)
         finally:
             db.close()
 
-    def test_refresh_keeps_current_session_valid_for_inflight_requests(self):
+    def test_refresh_rotates_session_and_keeps_previous_valid_in_grace_window(self):
         login = self.client.post(
             "/auth/login",
             json={"email": "user@example.com", "password": "secret123"},
@@ -130,10 +130,15 @@ class AuthCookieTests(unittest.TestCase):
         refresh = self.client.post("/auth/refresh")
 
         self.assertEqual(refresh.status_code, 200)
+        new_token = refresh.cookies.get(settings.AUTH_COOKIE_NAME)
+        new_session_id = decode_token(new_token)["sid"]
+        self.assertNotEqual(new_session_id, old_session_id)
         db = self.SessionLocal()
         try:
             user = db.query(User).filter(User.id == self.user_id).one()
-            self.assertEqual(user.current_session_id, old_session_id)
+            self.assertEqual(user.current_session_id, new_session_id)
+            self.assertEqual(user.previous_session_id, old_session_id)
+            self.assertIsNotNone(user.previous_session_expires_at)
         finally:
             db.close()
 

@@ -7,7 +7,7 @@ Note:
   test_attempt_lifecycle_responses.py::test_start_test_authorization_resumption_and_attempt_cap.
 """
 import secrets
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -64,6 +64,7 @@ def client(db_session):
 def _auth_cookie(user: User, db_session) -> dict[str, str]:
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     db_session.commit()
     token = create_access_token(
         {
@@ -368,7 +369,8 @@ def test_start_finalizes_expired_first_attempt_with_saved_answers(
     assert lb.status_code == 200
     entries = lb.json()["leaderboard"]
     assert len(entries) == 1
-    assert entries[0]["user_id"] == test_data["user"].id
+    assert "user_id" not in entries[0]
+    assert entries[0]["is_current_user"] is True
     assert entries[0]["score"] == 1.0
 
 

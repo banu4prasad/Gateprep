@@ -1,0 +1,143 @@
+name: Container & Config Scan (Trivy)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - frontend/Dockerfile
+      - frontend/package-lock.json
+      - docker-compose.yml
+      - .github/workflows/trivy.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - frontend/Dockerfile
+      - frontend/package-lock.json
+      - docker-compose.yml
+      - .github/workflows/trivy.yml
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  trivy-config:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Scan Dockerfiles and compose config
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: "1"
+
+      - name: Print config findings on failure
+        if: failure() && hashFiles('trivy-config.sarif') != ''
+        run: |
+          python3 -c '
+          import json
+          with open("trivy-config.sarif", encoding="utf-8") as f:
+              sarif = json.load(f)
+          for run in sarif.get("runs", []):
+              for res in run.get("results", []):
+                  loc = res.get("locations", [{}])[0].get("physicalLocation", {})
+                  uri = loc.get("artifactLocation", {}).get("uri", "")
+                  line = loc.get("region", {}).get("startLine", "")
+                  msg = res.get("message", {}).get("text", "").splitlines()[0]
+                  level = res.get("level")
+                  rule_id = res.get("ruleId")
+                  print(f"[{level}] {rule_id} {uri}:{line} - {msg}")
+          '
+
+      - name: Upload config SARIF
+        if: always() && hashFiles('trivy-config.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  trivy-images:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - name: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Build ${{ matrix.name }} image
+        run: docker build -t "gateprep-${{ matrix.name }}:${{ github.sha }}" -f "${{ matrix.dockerfile }}" "${{ matrix.context }}"
+
+      - name: Scan ${{ matrix.name }} image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: "gateprep-${{ matrix.name }}:${{ github.sha }}"
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          # Avoid false-positive phantom setuptools@70.3.0 from pip 26.x's bundled
+          # upstream build SBOM (actual runtime setuptools>=84.2.1 is still scanned).
+          skip-files: "**/pip/_vendor/bom.cdx.json"
+          format: sarif
+          output: "trivy-${{ matrix.name }}.sarif"
+          exit-code: "1"
+
+      - name: Print ${{ matrix.name }} findings on failure
+        if: failure() && hashFiles(format('trivy-{0}.sarif', matrix.name)) != ''
+        env:
+          SARIF_FILE: "trivy-${{ matrix.name }}.sarif"
+        run: |
+          python3 -c '
+          import json, os
+          with open(os.environ["SARIF_FILE"], encoding="utf-8") as f:
+              sarif = json.load(f)
+          for run in sarif.get("runs", []):
+              for res in run.get("results", []):
+                  loc = res.get("locations", [{}])[0].get("physicalLocation", {})
+                  uri = loc.get("artifactLocation", {}).get("uri", "")
+                  line = loc.get("region", {}).get("startLine", "")
+                  msg = res.get("message", {}).get("text", "").strip()
+                  level = res.get("level")
+                  rule_id = res.get("ruleId")
+                  print(f"[{level}] {rule_id} {uri}:{line}\n{msg}\n---")
+          '
+
+      - name: Inspect backend Python packaging on failure
+        if: failure() && matrix.name == 'backend'
+        run: |
+          docker run --rm --entrypoint "" "gateprep-backend:${{ github.sha }}" sh -c '
+            python -m pip show setuptools wheel jaraco.context || true
+            echo "=== setuptools paths ==="
+            find / -iname "*setuptools*" 2>/dev/null | head -n 80
+          '
+
+      - name: Upload ${{ matrix.name }} SARIF
+        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.name)) != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: "trivy-${{ matrix.name }}.sarif"
+          category: "trivy-${{ matrix.name }}"

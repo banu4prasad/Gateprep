@@ -140,7 +140,7 @@ async def get_leaderboard(
             current_user_rank = entry["rank"]
         stamped_entries.append(
             {
-                **entry,
+                **{k: v for k, v in entry.items() if k != "user_id"},
                 "tab_violations": (
                     entry["tab_violations"] if (is_owner or is_admin) else None
                 ),

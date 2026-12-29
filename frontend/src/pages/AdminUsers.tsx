@@ -2,6 +2,7 @@ import Layout from '../components/shared/Layout'
 import useAdminUsers from '../hooks/useAdminUsers'
 import UsersTableSkeleton from '../components/admin/UsersTableSkeleton'
 import ErrorState from '../components/shared/ErrorState'
+import PasswordReauthDialog from '../components/admin/PasswordReauthDialog'
 import ResetLinkDialog from '../components/admin/ResetLinkDialog'
 import UsersHeader from '../components/admin/UsersHeader'
 import UsersSearchBar from '../components/admin/UsersSearchBar'
@@ -20,12 +21,15 @@ export default function AdminUsers(): ReactElement {
     searchInput,
     setSearchInput,
     updating,
+    resetTarget,
     resetLink,
     setResetLink,
     reload,
     changeRole,
     toggleStatus,
     createResetLink,
+    cancelResetReauth,
+    confirmCreateResetLink,
     copyResetLink,
     goToPreviousPage,
     goToNextPage,
@@ -85,6 +89,14 @@ export default function AdminUsers(): ReactElement {
             />
           </>
         )}
+
+        <PasswordReauthDialog
+          open={Boolean(resetTarget)}
+          loading={Boolean(resetTarget && updating[`reset-${resetTarget.id}`])}
+          targetLabel={resetTarget ? `${resetTarget.full_name} (${resetTarget.email})` : undefined}
+          onCancel={cancelResetReauth}
+          onConfirm={confirmCreateResetLink}
+        />
 
         <ResetLinkDialog
           resetLink={resetLink}

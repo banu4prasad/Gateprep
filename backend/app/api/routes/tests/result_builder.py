@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.models.models import Question, Test, TestAttempt, UserAnswer
 from app.services.cloudinary_service import (
@@ -107,8 +107,7 @@ def _result_payload(
         db.query(func.count()).select_from(first_attempts.subquery()).scalar() or 0
     )
     topper = (
-        first_attempts.options(joinedload(TestAttempt.user))
-        .order_by(
+        first_attempts.order_by(
             func.coalesce(TestAttempt.score, 0.0).desc().nulls_last(),
             TestAttempt.id.asc(),
         )
@@ -123,8 +122,6 @@ def _result_payload(
         )
         topper_answers_map = {ua.question_id: ua for ua in topper_answers}
         topper_data = {
-            "user_id": topper.user_id,
-            "full_name": topper.user.full_name,
             "score": topper.score,
             "total_marks": topper.total_marks,
             "percentage": _percentage(topper.score, topper.total_marks),

@@ -16,12 +16,15 @@ export interface AdminUsersResult {
   searchInput: string
   setSearchInput: Dispatch<SetStateAction<string>>
   updating: Record<string | number, boolean>
+  resetTarget: AdminUser | null
   resetLink: PasswordResetResponse | null
   setResetLink: Dispatch<SetStateAction<PasswordResetResponse | null>>
   reload: () => Promise<AdminUsersResponse | undefined>
   changeRole: (userId: number, role: AdminRole) => Promise<void>
   toggleStatus: (userId: number) => Promise<void>
-  createResetLink: (userId: number) => Promise<void>
+  createResetLink: (userId: number) => void
+  cancelResetReauth: () => void
+  confirmCreateResetLink: (adminPassword: string) => Promise<void>
   copyResetLink: () => Promise<void>
   goToPreviousPage: () => void
   goToNextPage: () => void
@@ -36,6 +39,7 @@ export default function useAdminUsers(): AdminUsersResult {
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [updating, setUpdating] = useState<Record<string | number, boolean>>({})
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null)
   const [resetLink, setResetLink] = useState<PasswordResetResponse | null>(null)
 
   const limit = 50
@@ -165,11 +169,23 @@ export default function useAdminUsers(): AdminUsersResult {
     }
   }, [usersById, mutate])
 
-  const createResetLink = useCallback(async (userId: number) => {
+  const createResetLink = useCallback((userId: number) => {
+    const target = usersById.get(userId) ?? null
+    setResetTarget(target)
+  }, [usersById])
+
+  const cancelResetReauth = useCallback(() => {
+    setResetTarget(null)
+  }, [])
+
+  const confirmCreateResetLink = useCallback(async (adminPassword: string) => {
+    if (!resetTarget) return
+    const userId = resetTarget.id
     const key = `reset-${userId}`
     setUpdating(u => ({ ...u, [key]: true }))
     try {
-      const res = await adminAPI.createPasswordReset(userId)
+      const res = await adminAPI.createPasswordReset(userId, adminPassword)
+      setResetTarget(null)
       setResetLink(res.data)
 
       try {
@@ -183,7 +199,7 @@ export default function useAdminUsers(): AdminUsersResult {
     } finally {
       setUpdating(u => ({ ...u, [key]: false }))
     }
-  }, [])
+  }, [resetTarget])
 
   const copyResetLink = useCallback(async () => {
     if (!resetLink?.reset_url) return
@@ -217,12 +233,15 @@ export default function useAdminUsers(): AdminUsersResult {
     searchInput,
     setSearchInput,
     updating,
+    resetTarget,
     resetLink,
     setResetLink,
     reload,
     changeRole,
     toggleStatus,
     createResetLink,
+    cancelResetReauth,
+    confirmCreateResetLink,
     copyResetLink,
     goToPreviousPage,
     goToNextPage,

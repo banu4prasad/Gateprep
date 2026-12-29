@@ -3,12 +3,13 @@ import logging
 import os
 from urllib.parse import urlencode
 
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Request, UploadFile
 
 from sqlalchemy.orm import Session
 
 from app.core.config import _is_local_origin, settings
-from app.models.models import Question, TestAttempt, User
+from app.core.limiter import get_real_client_ip
+from app.models.models import AdminAuditLog, Question, TestAttempt, User
 from app.services.cloudinary_service import (
     optimize_delivery_image_url,
     optimize_delivery_image_urls,
@@ -40,13 +41,13 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 def _password_reset_url(token: str) -> tuple[str, bool]:
-    """Build a password-reset URL and return (url, is_local).
+    """Build a password-reset URL using a URL hash fragment and return (url, is_local).
 
-    is_local is True when FRONTEND_URL points to localhost, meaning
-    the generated link won't work for external users.
+    Using `#token=` keeps the reset secret out of HTTP request URLs, server/proxy
+    logs, and Referer headers.
     """
     base = settings.FRONTEND_URL.rstrip("/")
-    url = f"{base}/reset-password?{urlencode({'token': token})}"
+    url = f"{base}/reset-password#{urlencode({'token': token})}"
     is_local = _is_local_origin(base)
     if is_local:
         logger.warning(
@@ -55,6 +56,34 @@ def _password_reset_url(token: str) -> tuple[str, bool]:
             base,
         )
     return url, is_local
+
+
+def record_admin_audit(
+    db: Session,
+    *,
+    actor_user_id: int | None,
+    action: str,
+    target_type: str,
+    target_id: int | None = None,
+    details: dict | None = None,
+    request: Request | None = None,
+    client_ip: str | None = None,
+) -> None:
+    """Append an AdminAuditLog row in the caller's active DB transaction."""
+    resolved_ip = client_ip
+    if resolved_ip is None and request is not None:
+        resolved_ip = get_real_client_ip(request)[:45]
+    db.add(
+        AdminAuditLog(
+            actor_user_id=actor_user_id,
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            details=details,
+            client_ip=resolved_ip,
+            created_at=_utcnow(),
+        )
+    )
 
 def _normalize_cursor_datetime(value: datetime) -> datetime:
     if value.tzinfo is None:

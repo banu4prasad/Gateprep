@@ -1,11 +1,58 @@
+from datetime import datetime, timezone
+import hmac
 from typing import Optional
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import decode_token
+from app.core.security import ABSOLUTE_SESSION_LIFETIME, decode_token
 from app.models.models import User, UserRole
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def clear_user_session(user: User) -> None:
+    """Clear all active and rotation-grace session state on a user."""
+    user.current_session_id = None
+    user.session_started_at = None
+    user.previous_session_id = None
+    user.previous_session_expires_at = None
+    user.current_ip = None
+
+
+def is_session_token_valid(
+    user: Optional[User],
+    session_id: Optional[str],
+    *,
+    now: Optional[datetime] = None,
+) -> tuple[bool, bool]:
+    """Return (is_valid, matched_previous_grace_session).
+
+    Enforces the 14-day absolute session lifetime and accepts the prior rotated
+    session ID only during its 60-second grace window.
+    """
+    if user is None or not session_id or not user.session_started_at:
+        return False, False
+    current_time = now or datetime.now(timezone.utc)
+    if current_time > _as_utc(user.session_started_at) + ABSOLUTE_SESSION_LIFETIME:
+        return False, False
+    if user.current_session_id and hmac.compare_digest(
+        user.current_session_id, session_id
+    ):
+        return True, False
+    if (
+        user.previous_session_id
+        and user.previous_session_expires_at
+        and current_time <= _as_utc(user.previous_session_expires_at)
+        and hmac.compare_digest(user.previous_session_id, session_id)
+    ):
+        return True, True
+    return False, False
 
 
 def _get_auth_token(request: Request) -> Optional[str]:
@@ -28,8 +75,8 @@ def _get_authenticated_user(db: Session, user_id: int, session_id: Optional[str]
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
 
-    # Single session check — token must match the currently stored session.
-    if not session_id or user.current_session_id != session_id:
+    is_valid, _ = is_session_token_valid(user, session_id)
+    if not is_valid:
         raise HTTPException(
             status_code=401,
             detail="Session expired. You logged in from another device.",

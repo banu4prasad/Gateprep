@@ -295,35 +295,91 @@ describe('useAntiCheat keyboard restrictions', () => {
     }
   })
 
-  it('still blocks Ctrl/Cmd+V and clipboard events inside input elements', () => {
+  it('allows Ctrl/Cmd+V and paste inside text-like inputs while blocking copy, cut, and non-input paste', () => {
     const { unmount } = renderHook(() => useAntiCheat(createOptions()))
     const input = document.createElement('input')
-    document.body.append(input)
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    document.body.append(input, checkbox)
 
     try {
-      const ctrlV = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true })
-      const cmdV = new KeyboardEvent('keydown', { key: 'v', metaKey: true, bubbles: true, cancelable: true })
-      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true })
+      const ctrlVInput = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true })
+      const cmdVInput = new KeyboardEvent('keydown', { key: 'v', metaKey: true, bubbles: true, cancelable: true })
+      const pasteInput = new Event('paste', { bubbles: true, cancelable: true })
       const copyEvent = new Event('copy', { bubbles: true, cancelable: true })
       const cutEvent = new Event('cut', { bubbles: true, cancelable: true })
+      const ctrlVCheckbox = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true })
+      const pasteCheckbox = new Event('paste', { bubbles: true, cancelable: true })
 
       act(() => {
-        input.dispatchEvent(ctrlV)
-        input.dispatchEvent(cmdV)
-        input.dispatchEvent(pasteEvent)
+        input.dispatchEvent(ctrlVInput)
+        input.dispatchEvent(cmdVInput)
+        input.dispatchEvent(pasteInput)
         input.dispatchEvent(copyEvent)
         input.dispatchEvent(cutEvent)
+        checkbox.dispatchEvent(ctrlVCheckbox)
+        checkbox.dispatchEvent(pasteCheckbox)
       })
 
-      expect(ctrlV.defaultPrevented).toBe(true)
-      expect(cmdV.defaultPrevented).toBe(true)
-      expect(pasteEvent.defaultPrevented).toBe(true)
+      expect(ctrlVInput.defaultPrevented).toBe(false)
+      expect(cmdVInput.defaultPrevented).toBe(false)
+      expect(pasteInput.defaultPrevented).toBe(false)
       expect(copyEvent.defaultPrevented).toBe(true)
       expect(cutEvent.defaultPrevented).toBe(true)
+      expect(ctrlVCheckbox.defaultPrevented).toBe(true)
+      expect(pasteCheckbox.defaultPrevented).toBe(true)
     } finally {
       input.remove()
+      checkbox.remove()
       unmount()
     }
+  })
+
+  it('warns and persists violations without auto-submitting on practice reattempts', () => {
+    vi.useFakeTimers()
+    const doSubmit = vi.fn()
+    const setShowFsWarning = vi.fn()
+    const options = createOptions({
+      attemptNumber: 2,
+      tabViolRef: { current: 2 },
+      fsViolRef: { current: 2 },
+      doSubmitRef: { current: doSubmit },
+      setShowFsWarning,
+    })
+    const { unmount } = renderHook(() => useAntiCheat(options))
+
+    setDocumentHidden(true)
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+
+    expect(testAPI.updateViolations).toHaveBeenCalledWith(7, 3, { tab_violations: 3 })
+    expect(toast.error).toHaveBeenCalledWith('Practice mode: 3 tab switches recorded (no auto-submit).')
+    expect(toast).not.toHaveBeenCalled()
+    expect(doSubmit).not.toHaveBeenCalled()
+
+    setDocumentHidden(false)
+    setDocumentHidden(true)
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+
+    expect(testAPI.updateViolations).toHaveBeenCalledWith(7, 3, { tab_violations: 4 })
+    expect(toast.error).toHaveBeenCalledWith('Practice mode: 4 tab switches recorded (no auto-submit).')
+    expect(toast).not.toHaveBeenCalled()
+    expect(doSubmit).not.toHaveBeenCalled()
+
+    setDocumentHidden(false)
+    setFullscreenElement(null)
+    dispatchFullscreenExit()
+
+    expect(testAPI.updateViolations).toHaveBeenCalledWith(7, 3, { fullscreen_violations: 3 })
+    expect(toast.error).toHaveBeenCalledWith('Practice mode: 3 fullscreen exits recorded (no auto-submit).')
+    expect(setShowFsWarning).toHaveBeenCalledWith(true)
+
+    dispatchFullscreenExit()
+
+    expect(testAPI.updateViolations).toHaveBeenCalledWith(7, 3, { fullscreen_violations: 4 })
+    expect(toast.error).toHaveBeenCalledWith('Practice mode: 4 fullscreen exits recorded (no auto-submit).')
+    expect(setShowFsWarning).toHaveBeenCalledTimes(2)
+    expect(doSubmit).not.toHaveBeenCalled()
+    unmount()
   })
 
   it('does not block copy, paste, or Ctrl+A in preview mode', () => {

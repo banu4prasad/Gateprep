@@ -6,9 +6,15 @@ venv/
 env/
 .venv/
 
-# Environment — NEVER commit
-backend/.env
-frontend/.env
+# Environment & keys — NEVER commit
+/.env*
+backend/.env*
+frontend/.env*
+!*.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Uploads
 backend/uploads/

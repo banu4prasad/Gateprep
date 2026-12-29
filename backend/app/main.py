@@ -95,9 +95,9 @@ class _DocsUrls(TypedDict, total=False):
     openapi_url: str | None
 
 
-def _docs_urls(frontend_url: str) -> _DocsUrls:
-    """Disable public API docs routes when FRONTEND_URL is not a local origin."""
-    if _is_local_origin(frontend_url):
+def _docs_urls(enable_api_docs: bool) -> _DocsUrls:
+    """Disable public API docs routes unless ENABLE_API_DOCS is explicitly enabled."""
+    if enable_api_docs:
         return {}
     return {"docs_url": None, "redoc_url": None, "openapi_url": None}
 
@@ -109,7 +109,7 @@ app = FastAPI(
     title="GATE Prep Platform",
     version="2.0.0",
     lifespan=lifespan,
-    **_docs_urls(settings.FRONTEND_URL),
+    **_docs_urls(settings.ENABLE_API_DOCS),
 )
 
 app.state.limiter = limiter
@@ -147,7 +147,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path
         skip_csp = path.endswith("/result.html") or (
-            is_local and path in _LOCAL_DOC_PATHS
+            settings.ENABLE_API_DOCS and path in _LOCAL_DOC_PATHS
         )
         if not skip_csp:
             headers.setdefault("Content-Security-Policy", _API_CSP)
@@ -174,7 +174,7 @@ app.include_router(tests.router)
 app.include_router(bookmarks.router)
 app.include_router(series.router)
 
-if os.path.exists(settings.UPLOAD_DIR):
+if settings.ENABLE_LOCAL_UPLOADS and os.path.exists(settings.UPLOAD_DIR):
     app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 

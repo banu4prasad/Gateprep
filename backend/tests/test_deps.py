@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import pytest
 from fastapi import HTTPException
 from unittest.mock import MagicMock, patch
@@ -50,7 +51,11 @@ def test_get_authenticated_user():
         _get_authenticated_user(db, 1, "session_1")
         
     # Session expired / mismatched
-    mock_user = User(id=1, current_session_id="session_1")
+    mock_user = User(
+        id=1,
+        current_session_id="session_1",
+        session_started_at=datetime.now(timezone.utc),
+    )
     mock_query.first.return_value = mock_user
     
     with pytest.raises(HTTPException, match="Session expired"):

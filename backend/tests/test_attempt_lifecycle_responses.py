@@ -139,6 +139,7 @@ def lifecycle_setup(monkeypatch):
 def _cookies(user, session):
     session_id = f"lifecycle-{user.id}"
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     session.commit()
     token = create_access_token(
         {

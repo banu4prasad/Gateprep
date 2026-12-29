@@ -1,6 +1,8 @@
+import hashlib
 import hmac
 import ipaddress
 import logging
+import math
 import threading
 import time
 
@@ -113,3 +115,90 @@ limiter = Limiter(
     default_limits=["200/minute"],
     enabled=True,
 )
+
+
+LOGIN_ACCOUNT_MAX_FAILURES = 10
+LOGIN_ACCOUNT_WINDOW_SECONDS = 15 * 60
+LOGIN_ACCOUNT_MAX_BUCKETS = 10_000
+
+
+class AccountLoginThrottle:
+    """Per-account (normalized email) sliding-window throttle for failed logins.
+
+    Keys are HMAC-SHA256 digests so raw/unknown email addresses are not retained
+    in memory. Note: in-memory state is per worker process; pair with IP rate
+    limiting and shared storage if horizontally scaled.
+    """
+
+    def __init__(
+        self,
+        max_failures: int = LOGIN_ACCOUNT_MAX_FAILURES,
+        window_seconds: float = LOGIN_ACCOUNT_WINDOW_SECONDS,
+        max_buckets: int = LOGIN_ACCOUNT_MAX_BUCKETS,
+    ) -> None:
+        self._max_failures = max_failures
+        self._window_seconds = window_seconds
+        self._max_buckets = max_buckets
+        self._failures: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _key(self, email: str) -> str:
+        normalized = email.strip().lower().encode("utf-8")
+        return hmac.new(
+            settings.SECRET_KEY.encode("utf-8"),
+            normalized,
+            hashlib.sha256,
+        ).hexdigest()
+
+    def _prune_locked(self, key: str, now: float) -> list[float]:
+        cutoff = now - self._window_seconds
+        recent = [ts for ts in self._failures.get(key, ()) if ts > cutoff]
+        if recent:
+            self._failures[key] = recent
+        else:
+            self._failures.pop(key, None)
+        return recent
+
+    def _evict_if_needed_locked(self, now: float) -> None:
+        if len(self._failures) < self._max_buckets:
+            return
+        cutoff = now - self._window_seconds
+        expired = [k for k, v in self._failures.items() if not v or v[-1] <= cutoff]
+        for k in expired:
+            self._failures.pop(k, None)
+        if len(self._failures) >= self._max_buckets:
+            oldest_key = min(self._failures, key=lambda k: self._failures[k][0])
+            self._failures.pop(oldest_key, None)
+
+    def check_blocked(self, email: str) -> int:
+        """Return Retry-After seconds when blocked, else 0."""
+        now = time.monotonic()
+        key = self._key(email)
+        with self._lock:
+            recent = self._prune_locked(key, now)
+            if len(recent) < self._max_failures:
+                return 0
+            retry_after = max(1, math.ceil(self._window_seconds - (now - recent[0])))
+            return retry_after
+
+    def record_failure(self, email: str) -> None:
+        now = time.monotonic()
+        key = self._key(email)
+        with self._lock:
+            recent = self._prune_locked(key, now)
+            if not recent:
+                self._evict_if_needed_locked(now)
+            recent.append(now)
+            self._failures[key] = recent
+
+    def reset(self, email: str) -> None:
+        key = self._key(email)
+        with self._lock:
+            self._failures.pop(key, None)
+
+    def clear_all(self) -> None:
+        with self._lock:
+            self._failures.clear()
+
+
+login_account_throttle = AccountLoginThrottle()

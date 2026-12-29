@@ -1,6 +1,6 @@
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -137,6 +137,7 @@ def lb_env():
 def _cookies(user, session):
     sid = secrets.token_hex(16)
     user.current_session_id = sid
+    user.session_started_at = datetime.now(timezone.utc)
     session.commit()
     token = create_access_token(
         {
@@ -237,7 +238,7 @@ def _expected_payload(
             tab_val = None
         formatted_rows.append(
             {
-                **row,
+                **{k: v for k, v in row.items() if k != "user_id"},
                 "submitted_at": submitted_at,
                 "tab_violations": tab_val,
                 "is_current_user": row["user_id"] == viewer.id,
@@ -426,8 +427,9 @@ def test_leaderboard_current_user_rank_equals_row_rank_for_all_users_including_t
         )
         assert resp.status_code == 200
         body = resp.json()
-        matching = [row for row in body["leaderboard"] if row["user_id"] == user.id]
+        matching = [row for row in body["leaderboard"] if row["is_current_user"]]
         assert len(matching) == 1
+        assert all("user_id" not in row for row in body["leaderboard"])
         assert body["current_user_rank"] == matching[0]["rank"] == expected_rank
 
 

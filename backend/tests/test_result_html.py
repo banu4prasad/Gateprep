@@ -54,6 +54,7 @@ def client(db_session):
 def _auth_cookie(user, db_session):
     session_id = secrets.token_hex(32)
     user.current_session_id = session_id
+    user.session_started_at = datetime.now(timezone.utc)
     db_session.commit()
     token = create_access_token(
         {
@@ -500,7 +501,7 @@ def test_practice_result_html_validates_request(client, db_session, test_setup, 
     assert resp.status_code == 422
 
 
-def test_practice_result_html_converts_offset_submitted_at_to_utc(
+def test_practice_result_html_ignores_spoofed_client_metadata(
     client, db_session, test_setup
 ):
     test = test_setup["test"]
@@ -510,12 +511,19 @@ def test_practice_result_html_converts_offset_submitted_at_to_utc(
     resp = client.post(
         "/tests/practice/result.html",
         json=_practice_body(
-            test, test_setup["questions"], submitted_at="2026-06-23T12:00:00+05:30"
+            test,
+            test_setup["questions"],
+            submitted_at="2020-01-01T12:00:00+05:30",
+            attempt_number=99,
+            attempts_remaining=99,
+            tab_violations=42,
+            client_result_id="spoofed-id",
         ),
         cookies=cookies,
     )
     assert resp.status_code == 200
-    assert "23 Jun 2026, 06:30 AM UTC" in resp.text
+    assert "01 Jan 2020" not in resp.text
+    assert "spoofed-id" not in resp.text
 
 
 # ---------------------------------------------------------------------------
