@@ -228,14 +228,21 @@ SubmitResponse = Annotated[
 ]
 
 
+MAX_BULK_ANSWERS = 500
+MAX_SELECTED_ANSWER_LENGTH = 500
+MAX_TIME_SPENT_SECONDS = 86_400
+
+
 class AnswerSubmit(BaseModel):
     question_id: int
-    selected_answer: Optional[str] = None
-    time_spent_seconds: int = Field(default=0, ge=0)
+    selected_answer: Optional[str] = Field(
+        default=None, max_length=MAX_SELECTED_ANSWER_LENGTH
+    )
+    time_spent_seconds: int = Field(default=0, ge=0, le=MAX_TIME_SPENT_SECONDS)
 
 
 class BulkAnswerSubmit(BaseModel):
-    answers: List[AnswerSubmit]
+    answers: List[AnswerSubmit] = Field(..., max_length=MAX_BULK_ANSWERS)
 
 
 class PracticeResultHtmlRequest(BaseModel):

@@ -153,7 +153,13 @@ function BookmarkHeader({ bm, open, onToggle, onRemove, removing }: BookmarkHead
         role="button" tabIndex={0} aria-expanded={open}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
         onClick={onToggle}>
-        <div className="text-foreground text-sm leading-snug line-clamp-2"><MathText>{bm.question_text}</MathText></div>
+        {bm.content_redacted ? (
+          <p className="text-muted-foreground text-sm italic leading-snug">
+            Question hidden until you submit this test
+          </p>
+        ) : (
+          <div className="text-foreground text-sm leading-snug line-clamp-2"><MathText>{bm.question_text}</MathText></div>
+        )}
         <div className="flex items-center gap-2 mt-2 flex-wrap">
           <Badge variant="outline" className={`h-5 px-2 text-[10px] tracking-wide ${typeClass(bm.question_type)}`}>
             {bm.question_type?.toUpperCase()}
@@ -191,21 +197,29 @@ export interface BookmarkDetailsProps {
 function BookmarkDetails({ bm }: BookmarkDetailsProps) {
   return (
     <div className="border-t theme-border pt-3 mt-3 space-y-3">
-      {bm.question_image_url && (
-        <img
-          src={bm.question_image_url}
-          alt="Question illustration"
-          loading="lazy"
-          decoding="async"
-          className="max-h-64 max-w-full rounded border bg-muted object-contain border-border"
-        />
+      {bm.content_redacted ? (
+        <p className="text-xs text-muted-foreground rounded-lg border border-border bg-muted/40 px-3 py-2">
+          Question text, options, and images will appear here after you submit this test.
+        </p>
+      ) : (
+        <>
+          {bm.question_image_url && (
+            <img
+              src={bm.question_image_url}
+              alt="Question illustration"
+              loading="lazy"
+              decoding="async"
+              className="max-h-64 max-w-full rounded border bg-muted object-contain border-border"
+            />
+          )}
+          <BookmarkOptions
+            options={bm.options}
+            correctAnswer={bm.correct_answer}
+            optionImages={bm.option_images}
+          />
+          {bm.question_type === 'nat' && <NatAnswer correctAnswer={bm.correct_answer} />}
+        </>
       )}
-      <BookmarkOptions
-        options={bm.options}
-        correctAnswer={bm.correct_answer}
-        optionImages={bm.option_images}
-      />
-      {bm.question_type === 'nat' && <NatAnswer correctAnswer={bm.correct_answer} />}
       <BookmarkNoteEditor bm={bm} />
     </div>
   )

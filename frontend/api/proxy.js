@@ -1,6 +1,8 @@
 import { isIP } from 'node:net'
 
 const UPSTREAM_TIMEOUT_MS = 25_000
+export const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024
+export const MAX_RESPONSE_BODY_BYTES = 4 * 1024 * 1024
 
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
@@ -35,13 +37,95 @@ function sendJsonError(res, statusCode, detail) {
   res.end(JSON.stringify({ detail }))
 }
 
-function readRequestBody(req) {
+function parseContentLength(value) {
+  const firstValue = Array.isArray(value) ? value[0] : value
+  if (typeof firstValue !== 'string' && typeof firstValue !== 'number') return null
+  const trimmed = String(firstValue).trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) ? parsed : null
+}
+
+function readRequestBody(req, maxBytes = MAX_REQUEST_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = []
-    req.on('data', chunk => chunks.push(chunk))
-    req.on('end', () => resolve(Buffer.concat(chunks)))
-    req.on('error', reject)
+    let totalBytes = 0
+    let settled = false
+
+    const cleanup = () => {
+      req.removeListener?.('data', onData)
+      req.removeListener?.('end', onEnd)
+      req.removeListener?.('error', onError)
+    }
+
+    const onData = chunk => {
+      if (settled) return
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      totalBytes += buf.byteLength
+      if (totalBytes > maxBytes) {
+        settled = true
+        cleanup()
+        req.destroy?.()
+        reject(new ProxyError('Request body too large', 413))
+        return
+      }
+      chunks.push(buf)
+    }
+
+    const onEnd = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(Buffer.concat(chunks, totalBytes))
+    }
+
+    const onError = err => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(err)
+    }
+
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
   })
+}
+
+async function readResponseBody(response, maxBytes = MAX_RESPONSE_BODY_BYTES) {
+  const declaredLength = parseContentLength(response.headers?.get?.('content-length'))
+  if (declaredLength !== null && declaredLength > maxBytes) {
+    await response.body?.cancel?.().catch(() => {})
+    throw new ProxyError('Upstream response too large', 502)
+  }
+
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const chunks = []
+    let totalBytes = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const buf = Buffer.isBuffer(value) ? value : Buffer.from(value)
+        totalBytes += buf.byteLength
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new ProxyError('Upstream response too large', 502)
+        }
+        chunks.push(buf)
+      }
+      return Buffer.concat(chunks, totalBytes)
+    } finally {
+      reader.releaseLock?.()
+    }
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (buffer.byteLength > maxBytes) {
+    throw new ProxyError('Upstream response too large', 502)
+  }
+  return buffer
 }
 
 export function buildTargetUrl(req) {
@@ -145,8 +229,16 @@ export default async function handler(req, res) {
   }
 
   const hasBody = !['GET', 'HEAD'].includes(req.method)
+  if (hasBody) {
+    const declaredRequestLength = parseContentLength(headers.get('content-length') ?? req.headers['content-length'])
+    if (declaredRequestLength !== null && declaredRequestLength > MAX_REQUEST_BODY_BYTES) {
+      sendJsonError(res, 413, 'Request body too large')
+      return
+    }
+  }
+
   try {
-    const requestBody = hasBody ? await readRequestBody(req) : undefined
+    const requestBody = hasBody ? await readRequestBody(req, MAX_REQUEST_BODY_BYTES) : undefined
     const response = await fetch(target, {
       method: req.method,
       headers,
@@ -155,11 +247,15 @@ export default async function handler(req, res) {
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     })
 
-    const responseBody = Buffer.from(await response.arrayBuffer())
+    const responseBody = await readResponseBody(response, MAX_RESPONSE_BODY_BYTES)
     res.statusCode = response.status
     copyResponseHeaders(response, res)
     res.end(responseBody)
   } catch (error) {
+    if (error instanceof ProxyError) {
+      sendJsonError(res, error.statusCode, error.message)
+      return
+    }
     const isTimeout =
       typeof error === 'object' &&
       error !== null &&

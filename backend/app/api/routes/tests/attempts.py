@@ -157,6 +157,19 @@ def _resolve_expired_submission(
     return mapped_answers, _attempt_deadline(attempt, test)
 
 
+def _enforce_answer_count_limit(db: Session, test_id: int, answers: list) -> None:
+    """Reject answer lists longer than the number of questions in the test."""
+    question_count = (
+        db.query(func.count(Question.id)).filter(Question.test_id == test_id).scalar()
+        or 0
+    )
+    if len(answers) > question_count:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Too many answers submitted (maximum {question_count} for this test)",
+        )
+
+
 def _enforce_reattempt_limit(progress: dict) -> None:
     """Raise if the user has exhausted their allowed attempts."""
     if progress["total_used"] >= MAX_REATTEMPTS + 1:
@@ -423,6 +436,16 @@ def get_questions(
     if attempt.status == TestStatus.submitted:
         raise HTTPException(status_code=400, detail="Test already submitted")
 
+    test = db.query(Test).filter(Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    if _is_attempt_expired(attempt, test):
+        raise HTTPException(
+            status_code=400,
+            detail="Test attempt expired. Please start a new attempt.",
+        )
+
     questions = (
         db.query(Question)
         .filter(Question.test_id == test_id)
@@ -511,6 +534,8 @@ def save_answers(
             detail="Test attempt expired. Please start a new attempt.",
         )
 
+    _enforce_answer_count_limit(db, test_id, payload.answers)
+
     if _has_previous_submission(db, current_user.id, test_id, attempt_id):
         return {"message": "Practice answers are kept in browser until submit"}
 
@@ -544,6 +569,8 @@ def submit_test(
     test = db.query(Test).filter(Test.id == test_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
+
+    _enforce_answer_count_limit(db, test_id, payload.answers)
 
     submitted_at = datetime.now(timezone.utc)
     previous_submission_count = _submitted_attempts_query(

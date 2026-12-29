@@ -1,6 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
-import handler, { buildTargetUrl } from './proxy.js'
+import handler, {
+  buildTargetUrl,
+  MAX_REQUEST_BODY_BYTES,
+  MAX_RESPONSE_BODY_BYTES,
+} from './proxy.js'
 
 const BACKEND = 'https://real-backend.hf.space'
 
@@ -544,4 +548,152 @@ describe('handler', () => {
       else process.env.PROXY_SHARED_SECRET = savedSecret
     }
   })
+
+  it('returns 413 JSON without calling fetch when request content-length exceeds limit', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests/1/save', {
+      method: 'POST',
+      headers: { 'content-length': String(MAX_REQUEST_BODY_BYTES + 1) },
+      body: '{}',
+    })
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(res.statusCode).toBe(413)
+    expect(res.getHeader('content-type')).toBe('application/json')
+    expect(res.json()).toEqual({ detail: 'Request body too large' })
+  })
+
+  it('returns 413 JSON and destroys stream when streamed request body exceeds limit without content-length', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = new EventEmitter()
+    req.url = '/api/proxy?path=tests%2F1%2Fsave'
+    req.method = 'POST'
+    req.headers = {}
+    req.destroy = vi.fn()
+
+    queueMicrotask(() => {
+      req.emit('data', Buffer.alloc(MAX_REQUEST_BODY_BYTES))
+      req.emit('data', Buffer.alloc(1))
+      req.emit('end')
+    })
+
+    const res = createMockRes()
+    await handler(req, res)
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(req.destroy).toHaveBeenCalledTimes(1)
+    expect(res.statusCode).toBe(413)
+    expect(res.json()).toEqual({ detail: 'Request body too large' })
+  })
+
+  it('returns 502 JSON and cancels body when upstream content-length exceeds response limit', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined)
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers({ 'content-length': String(MAX_RESPONSE_BODY_BYTES + 1) }),
+      body: { cancel },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(res.statusCode).toBe(502)
+    expect(res.json()).toEqual({ detail: 'Upstream response too large' })
+  })
+
+  it('returns 502 JSON and cancels reader when streamed upstream response exceeds limit', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined)
+    const releaseLock = vi.fn()
+    let readCount = 0
+    const reader = {
+      read: vi.fn(async () => {
+        readCount += 1
+        if (readCount === 1) return { done: false, value: Buffer.alloc(MAX_RESPONSE_BODY_BYTES) }
+        if (readCount === 2) return { done: false, value: Buffer.alloc(1) }
+        return { done: true, value: undefined }
+      }),
+      cancel,
+      releaseLock,
+    }
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      body: { getReader: () => reader },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(releaseLock).toHaveBeenCalledTimes(1)
+    expect(res.statusCode).toBe(502)
+    expect(res.json()).toEqual({ detail: 'Upstream response too large' })
+  })
+
+  it('streams upstream response body cleanly when within limit', async () => {
+    const chunks = [Buffer.from('{"ok":'), Buffer.from('true}')]
+    let index = 0
+    const reader = {
+      read: vi.fn(async () =>
+        index < chunks.length
+          ? { done: false, value: chunks[index++] }
+          : { done: true, value: undefined },
+      ),
+      cancel: vi.fn().mockResolvedValue(undefined),
+      releaseLock: vi.fn(),
+    }
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      body: { getReader: () => reader },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ ok: true })
+    expect(releaseLockCount(reader)).toBe(1)
+  })
+
+  it('returns 502 JSON when fallback arrayBuffer() exceeds response limit', async () => {
+    const oversized = Buffer.alloc(MAX_RESPONSE_BODY_BYTES + 1)
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      arrayBuffer: vi.fn().mockResolvedValueOnce(
+        oversized.buffer.slice(oversized.byteOffset, oversized.byteOffset + oversized.byteLength),
+      ),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const req = createMockReq('tests')
+    const res = createMockRes()
+
+    await handler(req, res)
+
+    expect(res.statusCode).toBe(502)
+    expect(res.json()).toEqual({ detail: 'Upstream response too large' })
+  })
 })
+
+function releaseLockCount(reader) {
+  return reader.releaseLock.mock.calls.length
+}

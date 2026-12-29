@@ -778,7 +778,7 @@ def test_characterization_save_answers_on_active_attempt(client, db_session, tes
     ]
 
 
-def test_characterization_get_questions_after_expiry_returns_200(
+def test_get_questions_after_expiry_returns_400(
     client, db_session, test_data
 ):
     cookies = _auth_cookie(test_data["user"], db_session)
@@ -795,8 +795,8 @@ def test_characterization_get_questions_after_expiry_returns_200(
         cookies=cookies,
     )
 
-    assert response.status_code == 200
-    assert len(response.json()) == len(test_data["questions"])
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Test attempt expired. Please start a new attempt."
 
 
 def test_characterization_resubmit_already_submitted_returns_400(
@@ -1076,11 +1076,15 @@ def test_submit_past_grace_with_saved_answer_grades_saved_and_ignores_differing_
     db_session.commit()
     expected_deadline = _attempt_deadline(attempt, test)
 
-    # Reopening / reading questions after expiry still works before late submit.
+    # Reading questions after expiry is rejected before the late submit grades saved answers.
     questions_resp = client.get(
         f"/tests/{test.id}/attempt/{attempt_id}/questions", cookies=cookies
     )
-    assert questions_resp.status_code == 200
+    assert questions_resp.status_code == 400
+    assert (
+        questions_resp.json()["detail"]
+        == "Test attempt expired. Please start a new attempt."
+    )
 
     # Differing payload (wrong q1="A", extra correct q4="42") must be ignored.
     response = client.post(

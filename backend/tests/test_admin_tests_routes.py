@@ -11,7 +11,16 @@ from app.api.deps import require_admin
 from app.api.routes.admin import router
 from app.api.routes.admin import tests as admin_tests
 from app.core.database import Base, get_db
-from app.models.models import Question, QuestionType, Test, TestSeries, User, UserRole
+from app.models.models import (
+    Question,
+    QuestionType,
+    Test,
+    TestAttempt,
+    TestSeries,
+    TestStatus,
+    User,
+    UserRole,
+)
 
 
 @pytest.fixture
@@ -235,3 +244,66 @@ def test_delete_test_survives_cloudinary_failures_and_attempts_every_asset(
         assert db.get(Test, ids["test_id"]) is None
     finally:
         db.close()
+
+
+def _add_attempt(session_factory, test_id, status=TestStatus.in_progress):
+    db = session_factory()
+    try:
+        student = User(
+            email="student@example.com", full_name="Student", role=UserRole.aspirant
+        )
+        db.add(student)
+        db.commit()
+        db.refresh(student)
+        attempt = TestAttempt(user_id=student.id, test_id=test_id, status=status)
+        db.add(attempt)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_patch_allows_duration_change_before_any_attempt(ctx):
+    client, session_factory, ids = ctx
+
+    response = client.patch(
+        f"/admin/tests/{ids['test_id']}", json={"duration_minutes": 90}
+    )
+
+    assert response.status_code == 200
+    assert _stored(session_factory, ids["test_id"]).duration_minutes == 90
+
+
+def test_patch_blocks_duration_change_after_attempt_but_allows_metadata(ctx):
+    client, session_factory, ids = ctx
+    _add_attempt(session_factory, ids["test_id"])
+
+    blocked = client.patch(
+        f"/admin/tests/{ids['test_id']}", json={"duration_minutes": 90}
+    )
+    assert blocked.status_code == 409
+    assert _stored(session_factory, ids["test_id"]).duration_minutes == 180
+
+    # UI always sends duration_minutes even when unchanged — must stay allowed.
+    allowed = client.patch(
+        f"/admin/tests/{ids['test_id']}",
+        json={
+            "title": "Updated title",
+            "description": "Updated description",
+            "duration_minutes": 180,
+        },
+    )
+    assert allowed.status_code == 200
+    stored = _stored(session_factory, ids["test_id"])
+    assert stored.title == "Updated title"
+    assert stored.description == "Updated description"
+    assert stored.duration_minutes == 180
+
+
+def test_delete_test_returns_409_when_test_has_attempts(ctx):
+    client, session_factory, ids = ctx
+    _add_attempt(session_factory, ids["test_id"], status=TestStatus.submitted)
+
+    response = client.delete(f"/admin/tests/{ids['test_id']}")
+
+    assert response.status_code == 409
+    assert _stored(session_factory, ids["test_id"]) is not None

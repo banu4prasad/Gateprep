@@ -5,8 +5,10 @@ from urllib.parse import urlencode
 
 from fastapi import HTTPException, UploadFile
 
+from sqlalchemy.orm import Session
+
 from app.core.config import _is_local_origin, settings
-from app.models.models import Question, User
+from app.models.models import Question, TestAttempt, User
 from app.services.cloudinary_service import (
     optimize_delivery_image_url,
     optimize_delivery_image_urls,
@@ -69,6 +71,14 @@ def _parse_user_cursor(cursor: str) -> tuple[datetime, int]:
         return created_at, int(user_id_raw)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid cursor") from exc
+
+def _test_has_attempts(db: Session, test_id: int) -> bool:
+    """Return True if the test has at least one recorded TestAttempt."""
+    return (
+        db.query(TestAttempt.id).filter(TestAttempt.test_id == test_id).first()
+        is not None
+    )
+
 
 def _question_out(q: Question) -> dict:
     return {
