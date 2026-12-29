@@ -11,9 +11,10 @@ let clientPromise: Promise<SentryClient | null> | null = null
  * to the initial load, which would undo the LCP work. With no DSN at build time
  * the dynamic import below is dead code and the chunk is not emitted at all.
  *
- * Release: `@sentry/vite-plugin` (see `vite.config.js`) writes the release into
- * the built `index.html`, and the SDK reads it from there, so no `release`
- * option is passed to `init`.
+ * Release: `sentryReleaseMetaPlugin` (see `vite.config.js`) writes a
+ * `<meta name="sentry-release">` tag into the built `index.html`, and
+ * `sentryClient.ts` reads it (falling back to `VITE_SENTRY_RELEASE`) so no
+ * inline `<script>` tag is injected and chunk hashes stay stable.
  */
 function loadSentry(): Promise<SentryClient | null> {
   const dsn = import.meta.env.VITE_SENTRY_DSN

@@ -7,6 +7,9 @@ import { browserslistToTargets } from 'lightningcss'
 import tailwindcss from '@tailwindcss/vite'
 import { sentryVitePlugin } from '@sentry/vite-plugin'
 
+const sentryRelease =
+  process.env.VERCEL_GIT_COMMIT_SHA || process.env.SENTRY_RELEASE || ''
+
 // Release + source map upload runs only when SENTRY_AUTH_TOKEN is set (the
 // Vercel Production build). Without it local builds, CI and previews make no
 // network calls and emit no .map files.
@@ -18,11 +21,12 @@ const sentryPlugin = process.env.SENTRY_AUTH_TOKEN
       release: {
         // Same commit SHA the "Sentry Release" workflow uses (github.sha).
         // Unset outside Vercel: the plugin then falls back to the git HEAD SHA.
-        name: process.env.VERCEL_GIT_COMMIT_SHA,
-        // 'html' writes the release into index.html instead of the JS chunks,
-        // so vendor/index keep stable content hashes across releases and
-        // returning visitors keep their cached bundles.
-        inject: 'html',
+        name: sentryRelease || undefined,
+        // Disable inline script injection so CSP script-src needs no
+        // 'unsafe-inline' or per-commit SHA-256 hashes. sentryReleaseMetaPlugin
+        // writes a <meta name="sentry-release"> tag read by src/lib/sentryClient.ts,
+        // keeping JS chunk hashes stable across releases.
+        inject: false,
       },
       // The plugin turns on hidden source maps itself, uploads them, then
       // removes them from dist/, so they are never served publicly.
@@ -32,6 +36,22 @@ const sentryPlugin = process.env.SENTRY_AUTH_TOKEN
       },
     })
   : null
+
+const sentryReleaseMetaPlugin =
+  process.env.SENTRY_AUTH_TOKEN && sentryRelease
+    ? {
+        name: 'gateprep-sentry-release-meta',
+        transformIndexHtml() {
+          return [
+            {
+              tag: 'meta',
+              attrs: { name: 'sentry-release', content: sentryRelease },
+              injectTo: 'head',
+            },
+          ]
+        },
+      }
+    : null
 
 export default defineConfig({
   resolve: {
@@ -48,6 +68,7 @@ export default defineConfig({
       brotliSize: true,
     }),
     sentryPlugin,
+    sentryReleaseMetaPlugin,
   ],
   css: {
     transformer: 'lightningcss',

@@ -1,15 +1,19 @@
-import { Calculator as CalcIcon, Send } from 'lucide-react'
+import { AlertCircle, Calculator as CalcIcon, Check, Send, WifiOff } from 'lucide-react'
 import clsx from 'clsx'
 import Logo from '../shared/Logo'
 import Spinner from '../shared/Spinner'
 import ThemeToggle from '../shared/ThemeToggle'
 import TimerDisplay from './TimerDisplay'
+import type { AutosaveStatus } from '@/hooks/useTestAutosave'
 import type { TestDetail } from '@/types/api'
 
 export interface TestHeaderProps {
   attemptNumber: number | string | null
+  autosaveStatus?: AutosaveStatus
   endTimeMs: number | null
   handleTimerExpire: () => void
+  isBrowserOnly?: boolean
+  lastSavedAt?: Date | null
   maxAttempts: number | string
   onSubmitClick: () => void
   setShowCalc: React.Dispatch<React.SetStateAction<boolean>>
@@ -19,10 +23,96 @@ export interface TestHeaderProps {
   totalViolations: number
 }
 
+function formatSavedTime(date: Date | null | undefined): string {
+  if (!date) return ''
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+function AutosaveIndicator({
+  status,
+  lastSavedAt,
+  isBrowserOnly,
+}: {
+  status: AutosaveStatus
+  lastSavedAt: Date | null | undefined
+  isBrowserOnly: boolean
+}): React.ReactElement | null {
+  if (isBrowserOnly || status === 'practice') {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        title="Practice mode answers are kept in this browser until you submit."
+        className="text-xs font-medium text-warning-text whitespace-nowrap inline-flex items-center gap-1"
+      >
+        Practice<span className="sr-only sm:not-sr-only"> · browser-only</span>
+      </span>
+    )
+  }
+
+  if (status === 'saving') {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        className="text-xs font-medium theme-header-muted whitespace-nowrap inline-flex items-center gap-1"
+      >
+        <Spinner size={12} /> <span className="sr-only sm:not-sr-only">Saving…</span>
+      </span>
+    )
+  }
+
+  if (status === 'saved') {
+    const time = formatSavedTime(lastSavedAt)
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        className="text-xs font-medium text-success-text whitespace-nowrap hidden sm:inline-flex items-center gap-1"
+      >
+        <Check size={12} aria-hidden="true" /> {time ? `Saved at ${time}` : 'Saved'}
+      </span>
+    )
+  }
+
+  if (status === 'offline') {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        title="You appear to be offline. Changes will retry automatically."
+        className="text-xs font-medium text-warning-text whitespace-nowrap inline-flex items-center gap-1"
+      >
+        <WifiOff size={12} aria-hidden="true" />
+        <span className="sr-only sm:not-sr-only">Offline (Retrying…)</span>
+      </span>
+    )
+  }
+
+  if (status === 'error') {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        title="Could not save answers right now. Will retry automatically."
+        className="text-xs font-medium text-destructive whitespace-nowrap inline-flex items-center gap-1"
+      >
+        <AlertCircle size={12} aria-hidden="true" />
+        <span className="sr-only sm:not-sr-only">Save failed (Retrying…)</span>
+      </span>
+    )
+  }
+
+  return null
+}
+
 export default function TestHeader({
   attemptNumber,
+  autosaveStatus = 'idle',
   endTimeMs,
   handleTimerExpire,
+  isBrowserOnly = false,
+  lastSavedAt = null,
   maxAttempts,
   onSubmitClick,
   setShowCalc,
@@ -41,6 +131,12 @@ export default function TestHeader({
       </div>
 
       <div className="flex items-center gap-2 flex-shrink-0 ml-2">
+        <AutosaveIndicator
+          status={autosaveStatus}
+          lastSavedAt={lastSavedAt}
+          isBrowserOnly={isBrowserOnly}
+        />
+
         {attemptNumber && (
           <span className="text-xs font-medium hidden sm:block theme-header-muted">
             Attempt {attemptNumber}/{maxAttempts}

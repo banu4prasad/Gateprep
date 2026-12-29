@@ -8,6 +8,7 @@ import useSWR from 'swr'
 import { Trophy, ArrowLeft, Medal, Crown, RotateCcw } from 'lucide-react'
 import clsx from 'clsx'
 import { LeaderboardSkeleton } from '../components/shared/Skeletons'
+import ErrorState from '../components/shared/ErrorState'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
@@ -85,10 +86,38 @@ function LeaderboardLoadingState() {
   )
 }
 
+function isNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('response' in error)) return false
+  const response = error.response
+  return (
+    response !== null &&
+    typeof response === 'object' &&
+    'status' in response &&
+    response.status === 404
+  )
+}
+
 function LeaderboardNotFoundState() {
   return (
     <Layout>
       <p className="text-muted-foreground text-center py-16">Leaderboard not found.</p>
+    </Layout>
+  )
+}
+
+function LeaderboardErrorState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Layout>
+      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+        <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground text-sm w-fit">
+          <ArrowLeft size={15} /> Back to Tests
+        </Link>
+        <ErrorState
+          title="Couldn't load leaderboard"
+          message="Please check your connection and try again."
+          onRetry={onRetry}
+        />
+      </div>
     </Layout>
   )
 }
@@ -271,10 +300,17 @@ export default function LeaderboardPage() {
   const [pageState, setPageState] = useState(() => ({ testId, offset: 0 }))
   const offset = pageState.testId === testId ? pageState.offset : 0
   const leaderboardKey = `/tests/${testId}/leaderboard?limit=${LEADERBOARD_PAGE_SIZE}&offset=${offset}`
-  const { data, isLoading: loading } = useSWR<LeaderboardResponse>(leaderboardKey, fetcher)
+  const { data, isLoading: loading, error, mutate } = useSWR<LeaderboardResponse>(leaderboardKey, fetcher)
 
   if (loading) {
     return <LeaderboardLoadingState />
+  }
+
+  if (error) {
+    if (isNotFoundError(error)) {
+      return <LeaderboardNotFoundState />
+    }
+    return <LeaderboardErrorState onRetry={() => void mutate()} />
   }
 
   if (!data) {

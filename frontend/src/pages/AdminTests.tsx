@@ -8,6 +8,7 @@ import toast from 'react-hot-toast'
 import { Plus, Trash2, Eye, FileText, Clock, X, Upload, ChevronDown, ChevronUp } from 'lucide-react'
 import Spinner from '../components/shared/Spinner'
 import { TestCardSkeleton } from '../components/shared/Skeletons'
+import ErrorState from '../components/shared/ErrorState'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -270,7 +271,7 @@ function TestTag({ test }: { test: AdminTestListItem }) {
 }
 
 export default function AdminTests() {
-  const { data: testsData, isLoading: loading, mutate } = useSWR<AdminTestListItem[]>('/admin/tests', fetcher)
+  const { data: testsData, isLoading: loading, error, mutate } = useSWR<AdminTestListItem[]>('/admin/tests', fetcher)
   const tests = testsData || []
   
   const [showCreate, setShowCreate] = useState(false)
@@ -303,22 +304,25 @@ export default function AdminTests() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold" style={{ color: 'var(--text)' }}>Tests</h1>
-            <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>{tests.length} total</p>
+            {!loading && !error && (
+              <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>{tests.length} total</p>
+            )}
           </div>
           <Button onClick={() => setShowCreate(true)} className="flex items-center gap-2">
             <Plus size={15} /> New Test
           </Button>
         </div>
 
-        {/* Filter tabs */}
-        <div className="flex gap-1 p-1 rounded-lg w-fit overflow-x-auto" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-          {[['all','All'], ['weekly_quiz','Weekly Quiz'], ['test_series','Test Series']].map(([v, l]) => (
-            <button key={v} onClick={() => setFilter(v)}
-              className={`px-4 py-1.5 rounded text-sm font-medium transition-colors ${
-                filter === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}>{l}</button>
-          ))}
-        </div>
+        {!error && (
+          <div className="flex gap-1 p-1 rounded-lg w-fit overflow-x-auto" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+            {[['all','All'], ['weekly_quiz','Weekly Quiz'], ['test_series','Test Series']].map(([v, l]) => (
+              <button key={v} onClick={() => setFilter(v)}
+                className={`px-4 py-1.5 rounded text-sm font-medium transition-colors ${
+                  filter === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}>{l}</button>
+            ))}
+          </div>
+        )}
 
         {loading ? (
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -329,6 +333,12 @@ export default function AdminTests() {
             <TestCardSkeleton />
             <TestCardSkeleton />
           </div>
+        ) : error ? (
+          <ErrorState
+            title="Couldn't load tests"
+            message="Please check your connection and try again."
+            onRetry={() => void mutate()}
+          />
         ) : filtered.length === 0 ? (
           <Card>
             <CardContent className="p-12 text-center">

@@ -102,4 +102,28 @@ describe('TestHeader component', () => {
     rerender(<TestHeader {...defaultProps} onSubmitClick={onSubmitClick} submitting={true} />)
     expect(screen.getByRole('button', { name: /Submit/i })).toBeDisabled()
   })
+
+  it('renders autosave status and practice browser-only labels', () => {
+    const savedAt = new Date(2026, 0, 1, 14, 5)
+    const { rerender } = render(
+      <TestHeader {...defaultProps} autosaveStatus="saving" />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Saving…')
+
+    rerender(
+      <TestHeader {...defaultProps} autosaveStatus="saved" lastSavedAt={savedAt} />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Saved at 14:05')
+
+    rerender(<TestHeader {...defaultProps} autosaveStatus="error" />)
+    expect(screen.getByRole('status')).toHaveTextContent('Save failed (Retrying…)')
+
+    rerender(<TestHeader {...defaultProps} autosaveStatus="offline" />)
+    expect(screen.getByRole('status')).toHaveTextContent('Offline (Retrying…)')
+
+    rerender(<TestHeader {...defaultProps} autosaveStatus="practice" isBrowserOnly={true} />)
+    const practiceBadge = screen.getByRole('status')
+    expect(practiceBadge).toHaveTextContent('Practice · browser-only')
+    expect(practiceBadge).not.toHaveClass('hidden')
+  })
 })

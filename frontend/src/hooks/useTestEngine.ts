@@ -7,7 +7,7 @@ import useNextQuestionPrefetch from './useNextQuestionPrefetch'
 import useTestLoader from './useTestLoader'
 import useTestAnswerState from './useTestAnswerState'
 import useTestProgress from './useTestProgress'
-import useTestAutosave from './useTestAutosave'
+import useTestAutosave, { type AutosaveStatus } from './useTestAutosave'
 import useAttemptLifecycle from './useAttemptLifecycle'
 import useTestSubmission from './useTestSubmission'
 import type { Dispatch, SetStateAction } from 'react'
@@ -23,6 +23,7 @@ export interface TestEngineResult {
   answered: number
   answers: Record<number, string | undefined>
   attemptNumber: number | string | null
+  autosaveStatus: AutosaveStatus
   beginTest: () => Promise<void>
   clearResponse: () => void
   commitNAT: () => void
@@ -34,6 +35,8 @@ export interface TestEngineResult {
   fullscreenUnavailable: boolean
   handleBack: () => void
   handleTimerExpire: () => void
+  isBrowserOnly: boolean
+  lastSavedAt: Date | null
   loadError: string | null
   loadStatus: TestLoadStatus
   loading: boolean
@@ -206,8 +209,13 @@ export default function useTestEngine(): TestEngineResult {
   useEffect(() => { timingsRef.current = timings }, [timings])
 
   // --- autosave ---
-  useTestAutosave({
+  const {
+    saveStatus: autosaveStatus,
+    lastSavedAt,
+    isBrowserOnly,
+  } = useTestAutosave({
     attempt,
+    attemptNumber,
     isPreview,
     answersRef,
     timingsRef,
@@ -271,6 +279,7 @@ export default function useTestEngine(): TestEngineResult {
     answered,
     answers,
     attemptNumber,
+    autosaveStatus,
     beginTest,
     clearResponse,
     commitNAT,
@@ -282,6 +291,8 @@ export default function useTestEngine(): TestEngineResult {
     fullscreenUnavailable,
     handleBack,
     handleTimerExpire,
+    isBrowserOnly,
+    lastSavedAt,
     loadError,
     loadStatus,
     loading,

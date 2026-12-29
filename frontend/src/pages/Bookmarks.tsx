@@ -14,6 +14,7 @@ import { Textarea } from '../components/ui/textarea'
 import { CustomSelect } from '../components/ui/select'
 import { Bookmark, BookmarkX, ChevronDown, ChevronUp, Search, StickyNote, X, Check } from 'lucide-react'
 import Spinner from '../components/shared/Spinner'
+import ErrorState from '../components/shared/ErrorState'
 import MathText from '../components/shared/MathText'
 import OptionImage from '../components/test/OptionImage'
 import clsx from 'clsx'
@@ -322,13 +323,24 @@ function BookmarkList({ items, onRemove }: BookmarkListProps) {
 
 export interface RenderBookmarksBodyProps {
   loading: boolean
+  error: boolean
   bookmarks: BookmarkItem[]
   filtered: BookmarkItem[]
   onRemove: (questionId: number) => void
+  onRetry: () => void
 }
 
-function renderBookmarksBody({ loading, bookmarks, filtered, onRemove }: RenderBookmarksBodyProps) {
+function renderBookmarksBody({ loading, error, bookmarks, filtered, onRemove, onRetry }: RenderBookmarksBodyProps) {
   if (loading) return <BookmarksLoading />
+  if (error) {
+    return (
+      <ErrorState
+        title="Couldn't load bookmarks"
+        message="Please check your connection and try again."
+        onRetry={onRetry}
+      />
+    )
+  }
   if (bookmarks.length === 0) return <EmptyBookmarks />
   if (filtered.length === 0) return <NoMatches />
   return <BookmarkList items={filtered} onRemove={onRemove} />
@@ -337,7 +349,7 @@ function renderBookmarksBody({ loading, bookmarks, filtered, onRemove }: RenderB
 // --- Orchestrator: now thin ---
 
 export default function BookmarksPage() {
-  const { data: bookmarksData, isLoading: loading, mutate } = useSWR<BookmarkItem[]>('/bookmarks', fetcher)
+  const { data: bookmarksData, isLoading: loading, error, mutate } = useSWR<BookmarkItem[]>('/bookmarks', fetcher)
   const bookmarks = bookmarksData || []
   const [search, setSearch] = useState('')
   const [filterSubject, setFilterSubject] = useState('all')
@@ -362,31 +374,44 @@ export default function BookmarksPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3 transition-colors duration-200">
             <Bookmark size={26} className="text-primary" /> Bookmarks
           </h1>
-          <p className="text-muted-foreground mt-1 transition-colors duration-200">
-            {bookmarks.length} saved question{bookmarks.length !== 1 ? 's' : ''}
-          </p>
+          {loading ? (
+            <div className="h-4 w-32 bg-muted rounded animate-pulse mt-2" aria-label="Loading bookmark count" />
+          ) : !error ? (
+            <p className="text-muted-foreground mt-1 transition-colors duration-200">
+              {bookmarks.length} saved question{bookmarks.length !== 1 ? 's' : ''}
+            </p>
+          ) : null}
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input id="bookmarks-search" name="bookmarksSearch" value={search} onChange={e => setSearch(e.target.value)} autoComplete="off"
-              placeholder="Search questions or notes..."
-              className="h-9 pl-10 text-sm bg-[var(--bg-card)]" />
+        {!loading && !error && bookmarks.length > 0 && (
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input id="bookmarks-search" name="bookmarksSearch" value={search} onChange={e => setSearch(e.target.value)} autoComplete="off"
+                placeholder="Search questions or notes..."
+                className="h-9 pl-10 text-sm bg-[var(--bg-card)]" />
+            </div>
+            {subjects.length > 1 && (
+              <CustomSelect
+                id="bookmarks-subject"
+                name="bookmarksSubject"
+                value={filterSubject}
+                onChange={val => setFilterSubject(val)}
+                options={subjects.map(s => ({ value: s, label: s === 'all' ? 'All subjects' : s }))}
+                triggerClassName="h-9 w-full sm:w-40 bg-[var(--bg-card)]"
+              />
+            )}
           </div>
-          {subjects.length > 1 && (
-            <CustomSelect
-              id="bookmarks-subject"
-              name="bookmarksSubject"
-              value={filterSubject}
-              onChange={val => setFilterSubject(val)}
-              options={subjects.map(s => ({ value: s, label: s === 'all' ? 'All subjects' : s }))}
-              triggerClassName="h-9 w-full sm:w-40 bg-[var(--bg-card)]"
-            />
-          )}
-        </div>
+        )}
 
-        {renderBookmarksBody({ loading, bookmarks, filtered, onRemove })}
+        {renderBookmarksBody({
+          loading,
+          error: Boolean(error),
+          bookmarks,
+          filtered,
+          onRemove,
+          onRetry: () => void mutate(),
+        })}
       </div>
     </Layout>
   )

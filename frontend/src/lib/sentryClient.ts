@@ -3,9 +3,21 @@
 // instead of every export of the SDK.
 import { browserTracingIntegration, captureException, init } from '@sentry/react'
 
+function getSentryRelease(): string | undefined {
+  const metaContent = document
+    .querySelector('meta[name="sentry-release"]')
+    ?.getAttribute('content')
+    ?.trim()
+  if (metaContent) return metaContent
+  const envRelease = import.meta.env.VITE_SENTRY_RELEASE?.trim()
+  return envRelease || undefined
+}
+
 export function startSentry(dsn: string): void {
+  const release = getSentryRelease()
   init({
     dsn,
+    ...(release ? { release } : {}),
     environment: import.meta.env.VITE_SENTRY_ENVIRONMENT || import.meta.env.MODE,
     integrations: [browserTracingIntegration()],
     tracesSampleRate: 0.1,

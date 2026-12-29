@@ -3,12 +3,12 @@ import axios from 'axios'
 export const AUTH_UNAUTHORIZED_EVENT = 'gateprep:auth-unauthorized'
 
 const rawApiUrl = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
-const BASE_URL = import.meta.env.PROD
+export const API_BASE_URL = import.meta.env.PROD
   ? '/api'
   : rawApiUrl.split(',')[0].trim()
 
 const api = axios.create({
-  baseURL: BASE_URL,
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
     'X-Requested-With': 'XMLHttpRequest',

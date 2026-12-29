@@ -1,6 +1,7 @@
 import Layout from '../components/shared/Layout'
 import useAdminUsers from '../hooks/useAdminUsers'
 import UsersTableSkeleton from '../components/admin/UsersTableSkeleton'
+import ErrorState from '../components/shared/ErrorState'
 import ResetLinkDialog from '../components/admin/ResetLinkDialog'
 import UsersHeader from '../components/admin/UsersHeader'
 import UsersSearchBar from '../components/admin/UsersSearchBar'
@@ -13,6 +14,7 @@ export default function AdminUsers(): ReactElement {
     pageIndex,
     users,
     loading,
+    error,
     totalUsers,
     pendingUsers,
     searchInput,
@@ -42,6 +44,12 @@ export default function AdminUsers(): ReactElement {
 
         {loading ? (
           <UsersTableSkeleton />
+        ) : error ? (
+          <ErrorState
+            title="Couldn't load users"
+            message="Please check your connection and try again."
+            onRetry={() => void reload()}
+          />
         ) : (
           <>
             <DesktopUsersTable

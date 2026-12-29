@@ -8,6 +8,7 @@ import type { HistoryItem, TestCatalogItem } from '../types/api'
 import { BookOpen, ArrowRight, CheckCircle } from 'lucide-react'
 import clsx from 'clsx'
 import { SkeletonBlock, TestCardSkeleton } from '../components/shared/Skeletons'
+import ErrorState from '../components/shared/ErrorState'
 import TestMetaRow from '../components/shared/TestMetaRow'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -52,12 +53,21 @@ export interface DashboardStatsProps {
   completedCount: number
   testsLoading: boolean
   historyLoading: boolean
+  testsError?: boolean
+  historyError?: boolean
 }
 
-function DashboardStats({ tests, completedCount, testsLoading, historyLoading }: DashboardStatsProps) {
+function DashboardStats({
+  tests,
+  completedCount,
+  testsLoading,
+  historyLoading,
+  testsError = false,
+  historyError = false,
+}: DashboardStatsProps) {
   const stats = [
-    { label: 'Tests Available', value: tests.length, isLoading: testsLoading, icon: BookOpen, color: 'text-primary', bg: 'bg-primary/10' },
-    { label: 'Completed', value: completedCount, isLoading: historyLoading, icon: CheckCircle, color: 'text-success-text', bg: 'bg-[var(--success-text)]/10' },
+    { label: 'Tests Available', value: testsError ? '—' : tests.length, isLoading: testsLoading, icon: BookOpen, color: 'text-primary', bg: 'bg-primary/10' },
+    { label: 'Completed', value: historyError ? '—' : completedCount, isLoading: historyLoading, icon: CheckCircle, color: 'text-success-text', bg: 'bg-[var(--success-text)]/10' },
   ]
 
   return (
@@ -154,9 +164,17 @@ export interface DashboardTestsProps {
   tests: TestCatalogItem[]
   attemptMap: Partial<Record<number, HistoryItem>>
   isInitialDataLoading: boolean
+  testsError?: boolean
+  onRetryTests?: () => void
 }
 
-function DashboardTests({ tests, attemptMap, isInitialDataLoading }: DashboardTestsProps) {
+function DashboardTests({
+  tests,
+  attemptMap,
+  isInitialDataLoading,
+  testsError = false,
+  onRetryTests,
+}: DashboardTestsProps) {
   const recentTests = tests.slice(0, 9)
 
   if (isInitialDataLoading) {
@@ -166,6 +184,16 @@ function DashboardTests({ tests, attemptMap, isInitialDataLoading }: DashboardTe
         <TestCardSkeleton />
         <TestCardSkeleton />
       </div>
+    )
+  }
+
+  if (testsError) {
+    return (
+      <ErrorState
+        title="Couldn't load tests"
+        message="Please check your connection and try again."
+        onRetry={onRetryTests}
+      />
     )
   }
 
@@ -204,9 +232,24 @@ function DashboardTests({ tests, attemptMap, isInitialDataLoading }: DashboardTe
 export default function Dashboard() {
   const { user } = useAuth()
 
-  const { data: tests = [], isLoading: testsLoading } = useSWR<TestCatalogItem[]>('/tests', fetcher)
-  const { data: history = [], isLoading: historyLoading } = useSWR<HistoryItem[]>('/tests/my/history', fetcher)
+  const {
+    data: tests = [],
+    isLoading: testsLoading,
+    error: testsError,
+    mutate: mutateTests,
+  } = useSWR<TestCatalogItem[]>('/tests', fetcher)
+  const {
+    data: history = [],
+    isLoading: historyLoading,
+    error: historyError,
+    mutate: mutateHistory,
+  } = useSWR<HistoryItem[]>('/tests/my/history', fetcher)
   const isInitialDataLoading = testsLoading || historyLoading
+
+  const retryAll = () => {
+    if (testsError) void mutateTests()
+    if (historyError) void mutateHistory()
+  }
 
   const attemptMap = useMemo(() => getAttemptMap(history), [history])
   const completedCount = useMemo(() => getCompletedCount(history), [history])
@@ -226,18 +269,35 @@ export default function Dashboard() {
           completedCount={completedCount}
           testsLoading={testsLoading}
           historyLoading={historyLoading}
+          testsError={Boolean(testsError)}
+          historyError={Boolean(historyError)}
         />
+
+        {!isInitialDataLoading && !testsError && Boolean(historyError) && (
+          <ErrorState
+            compact
+            title="Couldn't load your attempt history"
+            message="Recent scores and completion count may be unavailable."
+            onRetry={() => void mutateHistory()}
+          />
+        )}
 
         <div>
           <div className="flex items-center justify-between gap-3 mb-4">
             <h2 className="text-xl font-semibold text-foreground transition-colors duration-200">Recent Tests</h2>
-            {tests.length > 9 && (
+            {!testsError && tests.length > 9 && (
               <Link to="/tests" className="flex shrink-0 items-center gap-1 text-sm font-medium text-primary hover:underline">
                 View all tests <ArrowRight size={14} />
               </Link>
             )}
           </div>
-          <DashboardTests tests={tests} attemptMap={attemptMap} isInitialDataLoading={isInitialDataLoading} />
+          <DashboardTests
+            tests={tests}
+            attemptMap={attemptMap}
+            isInitialDataLoading={isInitialDataLoading}
+            testsError={Boolean(testsError)}
+            onRetryTests={retryAll}
+          />
         </div>
       </div>
     </Layout>
