@@ -1,0 +1,91 @@
+name: Container & Config Scan (Trivy)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - frontend/Dockerfile
+      - frontend/package-lock.json
+      - docker-compose.yml
+      - .github/workflows/trivy.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - frontend/Dockerfile
+      - frontend/package-lock.json
+      - docker-compose.yml
+      - .github/workflows/trivy.yml
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  trivy-config:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Scan Dockerfiles and compose config
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: "1"
+
+      - name: Upload config SARIF
+        if: always() && hashFiles('trivy-config.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  trivy-images:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - name: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Build ${{ matrix.name }} image
+        run: docker build -t "gateprep-${{ matrix.name }}:${{ github.sha }}" -f "${{ matrix.dockerfile }}" "${{ matrix.context }}"
+
+      - name: Scan ${{ matrix.name }} image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: "gateprep-${{ matrix.name }}:${{ github.sha }}"
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: sarif
+          output: "trivy-${{ matrix.name }}.sarif"
+          exit-code: "1"
+
+      - name: Upload ${{ matrix.name }} SARIF
+        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.name)) != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: "trivy-${{ matrix.name }}.sarif"
+          category: "trivy-${{ matrix.name }}"

@@ -200,7 +200,7 @@ export function LeaderboardPodium({ entries }: LeaderboardPodiumProps) {
     <div className="grid grid-cols-3 gap-2 sm:gap-4 items-end pt-3">
       {getPodiumOrder(entries).map((entry) => {
         if (!entry) return null
-        return <PodiumCard key={`podium-${entry.rank}-user-${entry.user_id}`} entry={entry} />
+        return <PodiumCard key={`podium-${entry.rank}`} entry={entry} />
       })}
     </div>
   )
@@ -248,7 +248,7 @@ export function LeaderboardTable({ entries }: LeaderboardTableProps) {
 
             return (
               <TableRow
-                key={`leaderboard-rank-${entry.rank}-user-${entry.user_id}`}
+                key={`leaderboard-rank-${entry.rank}`}
                 className={clsx('theme-border transition-colors', entry.is_current_user ? 'bg-primary/5' : 'hover:bg-muted')}
                 style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 53px' }}
               >

@@ -69,7 +69,6 @@ class MyAttemptResponse(BaseModel):
 
 class LeaderboardEntryResponse(BaseModel):
     rank: int
-    user_id: int
     full_name: str
     score: int | float | None
     total_marks: int | float | None
@@ -108,8 +107,6 @@ class ResultAnswerResponse(BaseModel):
 
 
 class ResultTopperResponse(BaseModel):
-    user_id: int
-    full_name: str
     score: int | float | None
     total_marks: int | float | None
     percentage: int | float

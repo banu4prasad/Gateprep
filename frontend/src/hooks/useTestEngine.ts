@@ -249,6 +249,7 @@ export default function useTestEngine(): TestEngineResult {
 
   // --- anti-cheat ---
   useAntiCheat({
+    attemptNumber,
     attemptRef,
     doSubmitRef,
     fsViolRef,

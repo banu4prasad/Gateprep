@@ -369,7 +369,8 @@ def test_start_finalizes_expired_first_attempt_with_saved_answers(
     assert lb.status_code == 200
     entries = lb.json()["leaderboard"]
     assert len(entries) == 1
-    assert entries[0]["user_id"] == test_data["user"].id
+    assert "user_id" not in entries[0]
+    assert entries[0]["is_current_user"] is True
     assert entries[0]["score"] == 1.0
 
 

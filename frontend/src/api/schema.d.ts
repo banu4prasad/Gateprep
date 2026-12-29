@@ -411,7 +411,7 @@ export interface paths {
         };
         /**
          * List Series
-         * @description List all available test series with their test counts.
+         * @description List available test series with published tests (admins also see empty series).
          */
         get: operations["list_series_series_get"];
         put?: never;
@@ -1000,8 +1000,6 @@ export interface components {
             tab_violations: number | null;
             /** Total Marks */
             total_marks: number | null;
-            /** User Id */
-            user_id: number;
         };
         /** LeaderboardResponse */
         LeaderboardResponse: {
@@ -1377,16 +1375,12 @@ export interface components {
         };
         /** ResultTopperResponse */
         ResultTopperResponse: {
-            /** Full Name */
-            full_name: string;
             /** Percentage */
             percentage: number;
             /** Score */
             score: number | null;
             /** Total Marks */
             total_marks: number | null;
-            /** User Id */
-            user_id: number;
         };
         /** RoleUpdate */
         RoleUpdate: {

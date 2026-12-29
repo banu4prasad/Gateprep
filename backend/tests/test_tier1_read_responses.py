@@ -214,7 +214,7 @@ def test_leaderboard_pagination_and_empty_branch(read_setup):
         "test_id": test.id, "test_title": "Tier One Test", "total_participants": 1,
         "current_user_rank": 1, "limit": 99, "offset": 0,
         "leaderboard": [{
-            "rank": 1, "user_id": owner.id, "full_name": "Tier One Owner",
+            "rank": 1, "full_name": "Tier One Owner",
             "score": 2.0, "total_marks": 2.0, "percentage": 100.0,
             "submitted_at": FIXED_SUBMIT.isoformat(), "tab_violations": 0,
             "is_current_user": True,
@@ -251,7 +251,7 @@ def test_result_owner_other_user_and_not_found(read_setup):
         "score": 2.0, "total_marks": 2.0, "percentage": 100.0, "correct": 0,
         "incorrect": 0, "skipped": 2, "submitted_at": FIXED_SUBMIT.isoformat(),
         "tab_violations": 0, "rank": 1, "total_participants": 1,
-        "topper": {"user_id": owner.id, "full_name": "Tier One Owner", "score": 2.0,
+        "topper": {"score": 2.0,
                    "total_marks": 2.0, "percentage": 100.0},
         "answers": expected_answers,
     }
@@ -320,7 +320,7 @@ def test_history_and_leaderboard_preserve_null_score_and_total(read_setup):
         "test_id": test.id, "test_title": "Tier One Test", "total_participants": 1,
         "current_user_rank": 1, "limit": 50, "offset": 0,
         "leaderboard": [{
-            "rank": 1, "user_id": owner.id, "full_name": "Tier One Owner",
+            "rank": 1, "full_name": "Tier One Owner",
             "score": None, "total_marks": None, "percentage": 0,
             "submitted_at": None, "tab_violations": None, "is_current_user": False,
         }],
@@ -352,7 +352,7 @@ def test_leaderboard_pagination_reports_current_user_outside_page(read_setup):
         "test_id": test.id, "test_title": "Tier One Test", "total_participants": 2,
         "current_user_rank": 2, "limit": 1, "offset": 0,
         "leaderboard": [{
-            "rank": 1, "user_id": other.id, "full_name": "Tier One Other",
+            "rank": 1, "full_name": "Tier One Other",
             "score": 2.0, "total_marks": 2.0, "percentage": 100.0,
             "submitted_at": FIXED_SUBMIT.isoformat(), "tab_violations": None,
             "is_current_user": False,
@@ -378,7 +378,7 @@ def test_result_preserves_practice_like_null_fields_and_open_json(read_setup):
         "score": 0, "total_marks": 2.0, "percentage": 0.0, "correct": 0,
         "incorrect": 0, "skipped": 2, "submitted_at": None, "tab_violations": 0,
         "rank": 1, "total_participants": 1,
-        "topper": {"user_id": owner.id, "full_name": "Tier One Owner", "score": None,
+        "topper": {"score": None,
                    "total_marks": None, "percentage": 0},
         "answers": [
             {

@@ -59,8 +59,16 @@ export default function InstructionScreen({
         </div>
 
         <div className="space-y-3 text-sm mb-6 text-muted-foreground">
-          <p>The test opens in fullscreen mode after you click Begin Test.</p>
-          <p>Leaving fullscreen or switching tabs may be counted as a violation.</p>
+          <p>The test attempts to open in fullscreen mode after you click Begin Test.</p>
+          <p>
+            Leaving fullscreen or switching tabs is monitored on a best-effort basis and may be
+            recorded for review. This browser-based integrity check is advisory and is not
+            tamper-proof proctoring.
+          </p>
+          <p>
+            On first (scored) attempts, reaching 3 recorded violations submits the test
+            automatically. Practice reattempts display warnings only.
+          </p>
           <p>The timer starts only after the attempt is created.</p>
           {!fullscreenSupported && (
             <p role="status" className={ALERT_STYLE.info}>

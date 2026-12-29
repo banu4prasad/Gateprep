@@ -120,7 +120,6 @@ def _payloads() -> list[tuple[type, object]]:
                 "leaderboard": [
                     {
                         "rank": 1,
-                        "user_id": 1,
                         "full_name": "Student",
                         "score": 1,
                         "total_marks": 2,

@@ -86,8 +86,11 @@ interface DispatchViolationParams {
   next: number
   payload: ViolationUpdate
   autoSubmitToast: string
+  practiceToast: string
   onWarning: () => void
+  onPracticeWarning?: () => void
   isPreview: boolean
+  isPracticeReattempt: boolean
   isCancelled: () => boolean
   pendingCleanups: Set<() => void>
   autoSubmitPendingRef: RefObject<boolean>
@@ -99,14 +102,23 @@ function dispatchViolation({
   next,
   payload,
   autoSubmitToast,
+  practiceToast,
   onWarning,
+  onPracticeWarning,
   isPreview,
+  isPracticeReattempt,
   isCancelled,
   pendingCleanups,
   autoSubmitPendingRef,
   doSubmitRef,
 }: DispatchViolationParams): void {
   if (next >= 3) {
+    if (isPracticeReattempt && !isPreview) {
+      toast.error(practiceToast)
+      onPracticeWarning?.()
+      testAPI.updateViolations(identifiers.testId, identifiers.attemptId, payload).catch(() => {})
+      return
+    }
     toast.error(autoSubmitToast)
     if (isPreview) {
       doSubmitRef.current(true)
@@ -137,6 +149,7 @@ function dispatchViolation({
 }
 
 export interface AntiCheatParams {
+  attemptNumber?: number | string | null
   attemptRef: RefObject<{ id: number | string } | null>
   doSubmitRef: RefObject<(auto?: boolean) => void>
   fsViolRef: RefObject<number>
@@ -150,6 +163,7 @@ export interface AntiCheatParams {
   testIdRef: RefObject<string | number | undefined>
 }
 export default function useAntiCheat({
+  attemptNumber,
   attemptRef,
   doSubmitRef,
   fsViolRef,
@@ -162,6 +176,7 @@ export default function useAntiCheat({
   tabViolRef,
   testIdRef,
 }: AntiCheatParams): void {
+  const isPracticeReattempt = Number(attemptNumber) > 1
   const fullscreenExitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoSubmitPendingRef = useRef(false)
 
@@ -185,8 +200,11 @@ export default function useAntiCheat({
         next,
         payload: { fullscreen_violations: next },
         autoSubmitToast: '3 fullscreen violations - auto submitting!',
+        practiceToast: `Practice mode: ${next} fullscreen exits recorded (no auto-submit).`,
         onWarning: () => setShowFsWarning(true),
+        onPracticeWarning: () => setShowFsWarning(true),
         isPreview,
+        isPracticeReattempt,
         isCancelled: () => cancelled,
         pendingCleanups,
         autoSubmitPendingRef,
@@ -224,7 +242,7 @@ export default function useAntiCheat({
         fullscreenExitTimeoutRef.current = null
       }
     }
-  }, [attemptRef, doSubmitRef, fsViolRef, isPreview, loadedRef, setFsViolations, setShowFsWarning, submitLockRef, testIdRef])
+  }, [attemptRef, doSubmitRef, fsViolRef, isPracticeReattempt, isPreview, loadedRef, setFsViolations, setShowFsWarning, submitLockRef, testIdRef])
 
   useEffect(() => {
     let cancelled = false
@@ -250,8 +268,10 @@ export default function useAntiCheat({
         next,
         payload: { tab_violations: next },
         autoSubmitToast: '3 tab violations - auto submitting!',
+        practiceToast: `Practice mode: ${next} tab switches recorded (no auto-submit).`,
         onWarning: () => toast(`Tab switch detected! Warning ${next}/3`, { duration: 3000 }),
         isPreview,
+        isPracticeReattempt,
         isCancelled: () => cancelled,
         pendingCleanups,
         autoSubmitPendingRef,
@@ -266,7 +286,7 @@ export default function useAntiCheat({
       pendingCleanups.clear()
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [attemptRef, doSubmitRef, isPreview, loadedRef, setTabViolations, submitLockRef, tabViolRef, testIdRef])
+  }, [attemptRef, doSubmitRef, isPracticeReattempt, isPreview, loadedRef, setTabViolations, submitLockRef, tabViolRef, testIdRef])
 
   useEffect(() => {
     if (isPreview) return
@@ -285,10 +305,14 @@ export default function useAntiCheat({
     if (isPreview) return
 
     const prevent = (event: Event) => event.preventDefault()
+    const preventPaste = (event: Event) => {
+      if (isTextEditableTarget(event.target)) return
+      event.preventDefault()
+    }
     const preventKeys = (event: KeyboardEvent) => {
       if (!event.ctrlKey && !event.metaKey) return
       const key = event.key.toLowerCase()
-      if (key === 'a' && isTextEditableTarget(event.target)) {
+      if ((key === 'a' || key === 'v') && isTextEditableTarget(event.target)) {
         return
       }
       if (['c', 'v', 'a', 'u'].includes(key)) {
@@ -299,13 +323,13 @@ export default function useAntiCheat({
     document.addEventListener('contextmenu', prevent)
     document.addEventListener('copy', prevent)
     document.addEventListener('cut', prevent)
-    document.addEventListener('paste', prevent)
+    document.addEventListener('paste', preventPaste)
     document.addEventListener('keydown', preventKeys)
     return () => {
       document.removeEventListener('contextmenu', prevent)
       document.removeEventListener('copy', prevent)
       document.removeEventListener('cut', prevent)
-      document.removeEventListener('paste', prevent)
+      document.removeEventListener('paste', preventPaste)
       document.removeEventListener('keydown', preventKeys)
     }
   }, [isPreview])

@@ -1,0 +1,11 @@
+# Rule ID	Action (IGNORE/WARN/FAIL)	Description
+10003	IGNORE	# Vulnerable JS Library (tracked by npm audit)
+10015	WARN	# Incomplete or No Cache-control Header
+10021	FAIL	# X-Content-Type-Options Missing
+10035	WARN	# Strict-Transport-Security Missing (local HTTP compose does not emit HSTS)
+10038	WARN	# Content Security Policy Missing (local dev / API docs paths)
+10098	IGNORE	# Cross-Domain Misconfiguration (explicit CORS allowlist tested in pytest)
+40012	FAIL	# Cross Site Scripting (Reflected)
+40014	FAIL	# Cross Site Scripting (Persistent)
+40018	FAIL	# SQL Injection
+90033	WARN	# Loosely Scoped Cookie (local HTTP compose uses AUTH_COOKIE_SECURE=false)

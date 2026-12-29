@@ -17,9 +17,9 @@ afterEach(() => {
 describe('Leaderboard helpers', () => {
   it('orders podium entries as second, first, third', () => {
     const entries = [
-      { rank: 1, user_id: 'u1', full_name: 'Alice' },
-      { rank: 2, user_id: 'u2', full_name: 'Bob' },
-      { rank: 3, user_id: 'u3', full_name: 'Charlie' },
+      { rank: 1, full_name: 'Alice' },
+      { rank: 2, full_name: 'Bob' },
+      { rank: 3, full_name: 'Charlie' },
     ]
 
     expect(getPodiumOrder(entries)).toEqual([entries[1], entries[0], entries[2]])
@@ -41,7 +41,6 @@ describe('Leaderboard accessibility', () => {
   const entries: LeaderboardEntry[] = [
     {
       rank: 1,
-      user_id: 1,
       full_name: 'Alice',
       score: 95,
       total_marks: 100,
@@ -52,7 +51,6 @@ describe('Leaderboard accessibility', () => {
     },
     {
       rank: 2,
-      user_id: 2,
       full_name: 'Bob',
       score: 85,
       total_marks: 100,
@@ -63,7 +61,6 @@ describe('Leaderboard accessibility', () => {
     },
     {
       rank: 3,
-      user_id: 3,
       full_name: 'Charlie',
       score: 75,
       total_marks: 100,
@@ -74,7 +71,6 @@ describe('Leaderboard accessibility', () => {
     },
     {
       rank: 4,
-      user_id: 4,
       full_name: 'Dana',
       score: 65,
       total_marks: 100,

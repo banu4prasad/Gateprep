@@ -1,0 +1,20 @@
+title = "Gateprep Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test, CI, and local development placeholder values"
+paths = [
+  '''(^|/)backend/tests/''',
+  '''(^|/)frontend/e2e/''',
+  '''\.test\.(js|ts|tsx)$''',
+  '''backend/app/core/common_passwords\.txt$''',
+]
+regexes = [
+  '''dev-secret-key-change-in-production''',
+  '''e2e-secret-key-for-github-actions-only''',
+  '''ci-backend-test-secret-key-that-is-long-enough-for-validation''',
+  '''example\.com''',
+  '''your-secret-key''',
+]

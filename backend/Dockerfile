@@ -1,8 +1,13 @@
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
+
+RUN useradd -m -u 1000 appuser
+
 WORKDIR /app
-COPY requirements.txt .
+COPY --chown=appuser:appuser requirements.txt .
 RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
-COPY . .
-RUN mkdir -p uploads
+COPY --chown=appuser:appuser . .
+RUN mkdir -p /app/uploads && chown -R appuser:appuser /app/uploads
+
+USER appuser
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,7 +1,6 @@
-version: "3.9"
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     restart: unless-stopped
     environment:
       POSTGRES_USER: gate
@@ -10,7 +9,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gate -d gate_prep"]
       interval: 5s
@@ -20,7 +19,7 @@ services:
     build: ./backend
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: postgresql://gate:gate_pass@db:5432/gate_prep
       SECRET_KEY: dev-secret-key-change-in-production
@@ -32,6 +31,7 @@ services:
       CORS_ORIGINS: http://localhost:5173
       AUTH_COOKIE_SECURE: "false"
       AUTH_COOKIE_SAMESITE: lax
+      ENABLE_API_DOCS: "true"
     volumes:
       - uploads:/app/uploads
     depends_on:
@@ -41,7 +41,7 @@ services:
     build: ./frontend
     restart: unless-stopped
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
       - backend
 volumes:
