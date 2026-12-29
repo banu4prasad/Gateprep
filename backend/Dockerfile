@@ -5,6 +5,7 @@ RUN useradd -m -u 1000 appuser
 WORKDIR /app
 COPY --chown=appuser:appuser requirements.txt .
 RUN pip install --no-cache-dir --only-binary=:all: --upgrade pip "setuptools>=84.2.1" "wheel>=0.46.2" \
+    && rm -f /usr/local/lib/python3.11/ensurepip/_bundled/setuptools-*.whl \
     && pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 COPY --chown=appuser:appuser . .
 RUN mkdir -p /app/uploads && chown -R appuser:appuser /app/uploads

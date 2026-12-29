@@ -3,7 +3,8 @@ FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a
 RUN useradd -m -u 1000 user \
     && mkdir -p /data/uploads \
     && chown -R user:user /data /home/user \
-    && pip install --no-cache-dir --only-binary=:all: --upgrade pip "setuptools>=84.2.1" "wheel>=0.46.2"
+    && pip install --no-cache-dir --only-binary=:all: --upgrade pip "setuptools>=84.2.1" "wheel>=0.46.2" \
+    && rm -f /usr/local/lib/python3.11/ensurepip/_bundled/setuptools-*.whl
 
 USER user
 
