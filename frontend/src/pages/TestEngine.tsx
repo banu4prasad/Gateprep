@@ -17,9 +17,10 @@ export default function TestEngine() {
   const [fsNoticeDismissed, setFsNoticeDismissed] = useState(false)
   const engine = useTestEngine()
   const {
-    accepted, answered, answers, attemptNumber, beginTest, clearResponse,
+    accepted, answered, answers, attemptNumber, autosaveStatus, beginTest, clearResponse,
     commitNAT, current, currentQuestion, doSubmit, endTimeMs, fsViolations,
-    fullscreenUnavailable, handleBack, handleTimerExpire, loadError, loadStatus,
+    fullscreenUnavailable, handleBack, handleTimerExpire, isBrowserOnly, lastSavedAt,
+    loadError, loadStatus,
     loading, markAndNext, marked, maxAttempts, natInput, navigate, notAnswered,
     notVisited, questionGroups, questions, retryLoad, saveAndNext, setAccepted, setCurrent,
     setMCQ, updateNatInput, setShowCalc, setShowConfirm, setShowFsWarning,
@@ -85,8 +86,11 @@ export default function TestEngine() {
 
         <TestHeader
           attemptNumber={attemptNumber}
+          autosaveStatus={autosaveStatus}
           endTimeMs={endTimeMs}
           handleTimerExpire={handleTimerExpire}
+          isBrowserOnly={isBrowserOnly}
+          lastSavedAt={lastSavedAt}
           maxAttempts={maxAttempts}
           onSubmitClick={() => setShowConfirm(true)}
           setShowCalc={setShowCalc}

@@ -163,7 +163,9 @@ def test_delete_test_removes_all_question_and_option_cloudinary_images(
     }
 
 
-def test_delete_test_removes_answered_attempts_and_answers(admin_client):
+def test_delete_test_blocks_deleting_test_with_attempts_and_preserves_history(
+    admin_client,
+):
     client, session_factory, test_id = admin_client
     db = session_factory()
     student = User(
@@ -193,12 +195,12 @@ def test_delete_test_removes_answered_attempts_and_answers(admin_client):
 
     response = client.delete(f"/admin/tests/{test_id}")
 
-    assert response.status_code == 200
+    assert response.status_code == 409
     db = session_factory()
     try:
-        assert db.query(Test).filter(Test.id == test_id).count() == 0
-        assert db.query(TestAttempt).filter(TestAttempt.test_id == test_id).count() == 0
-        assert db.query(UserAnswer).count() == 0
+        assert db.query(Test).filter(Test.id == test_id).count() == 1
+        assert db.query(TestAttempt).filter(TestAttempt.test_id == test_id).count() == 1
+        assert db.query(UserAnswer).count() == 1
     finally:
         db.close()
 

@@ -18,12 +18,15 @@ from app.services.cloudinary_service import (
     delete_image,
     upload_image,
 )
-from .helpers import _question_out, read_upload_bytes
+from .helpers import _question_out, _test_has_attempts, read_upload_bytes
 from .schemas import QuestionFileImport, QuestionIn, QuestionsBulk
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 VALID_OPTION_TARGETS = {"A", "B", "C", "D"}
+MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024
+MAX_IMAGE_FILE_BYTES = 3 * 1024 * 1024
+MAX_IMPORT_QUESTIONS = 500
 
 
 def _safe_delete_images(public_ids: Sequence[str | None]) -> None:
@@ -71,6 +74,39 @@ def _test_exists(db: Session, test_id: int) -> bool:
     exists = db.query(Test.id).filter(Test.id == test_id).first() is not None
     db.rollback()
     return exists
+
+
+def _ensure_test_not_frozen_for_import(db: Session, test_id: int) -> None:
+    """Fail fast before reading/parsing an upload when a test is missing or attempted."""
+    exists = db.query(Test.id).filter(Test.id == test_id).first() is not None
+    if not exists:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="Not found")
+    has_attempts = _test_has_attempts(db, test_id)
+    db.rollback()
+    if has_attempts:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot import questions into a test that already has attempts",
+        )
+
+
+def _as_float(value: float | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _question_scoring_or_content_changed(
+    question: Question, payload: QuestionIn
+) -> bool:
+    """Return True if any scoring or question-content field differs from stored state."""
+    return (
+        QuestionType(payload.question_type) != question.question_type
+        or payload.question_text != question.question_text
+        or (payload.options or []) != (question.options or [])
+        or payload.correct_answer != question.correct_answer
+        or _as_float(payload.marks) != _as_float(question.marks)
+        or _as_float(payload.negative_marks) != _as_float(question.negative_marks)
+    )
 
 def _questions_from_json_root(data: Any) -> list[Any]:
     if isinstance(data, list):
@@ -192,6 +228,11 @@ def _parse_json_bytes(contents: bytes) -> list:
         raise HTTPException(
             status_code=400, detail="JSON file does not contain any questions"
         )
+    if len(raw_questions) > MAX_IMPORT_QUESTIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Too many questions in import file. Maximum allowed is {MAX_IMPORT_QUESTIONS}.",
+        )
 
     return raw_questions
 
@@ -232,6 +273,11 @@ def _persist_imported_questions(
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Not found")
+    if _test_has_attempts(db, test.id):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot import questions into a test that already has attempts",
+        )
 
     existing = _get_existing_question_count(db, test.id)
     max_order = _get_max_question_order(db, test.id)
@@ -292,6 +338,11 @@ def add_questions(
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Not found")
+    if _test_has_attempts(db, test_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot add questions to a test that already has attempts",
+        )
 
     existing = _get_existing_question_count(db, test_id)
     start_index = _get_max_question_order(db, test_id) + 1
@@ -335,7 +386,18 @@ def update_question(
     if not q:
         raise HTTPException(status_code=404, detail="Not found")
 
-    stale_image_ids = _apply_question_payload(q, payload)
+    has_attempts = _test_has_attempts(db, test_id)
+    if has_attempts:
+        if _question_scoring_or_content_changed(q, payload):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot modify scoring or content fields after a test has attempts",
+            )
+        q.subject = payload.subject
+        q.topic = payload.topic
+        stale_image_ids: list[str] = []
+    else:
+        stale_image_ids = _apply_question_payload(q, payload)
 
     try:
         db.flush()
@@ -356,12 +418,10 @@ async def upload_questions_file(
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
-    test_exists = await run_in_threadpool(_test_exists, db, test_id)
-    if not test_exists:
-        raise HTTPException(status_code=404, detail="Not found")
+    await run_in_threadpool(_ensure_test_not_frozen_for_import, db, test_id)
 
     contents = await read_upload_bytes(
-        file, max_size=50 * 1024 * 1024, allowed_extensions=["json"]
+        file, max_size=MAX_IMPORT_FILE_BYTES, allowed_extensions=["json"]
     )
     raw_questions = await run_in_threadpool(_parse_json_bytes, contents)
     validated = await run_in_threadpool(_validate_raw_questions, raw_questions)
@@ -392,10 +452,17 @@ async def upload_question_image(
     )
     if not q:
         raise HTTPException(status_code=404, detail="Question not found")
+    test_id = q.test_id
+    if await run_in_threadpool(_test_has_attempts, db, test_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot modify question images after a test has attempts",
+        )
+    await run_in_threadpool(db.rollback)
 
     contents_bytes = await read_upload_bytes(
         image,
-        max_size=5 * 1024 * 1024,
+        max_size=MAX_IMAGE_FILE_BYTES,
         allowed_extensions=["jpg", "jpeg", "png", "webp", "gif"],
         allowed_content_types=[
             "image/jpeg",
@@ -414,19 +481,38 @@ async def upload_question_image(
             detail=f"Image upload failed: {result.get('error', 'Unknown error')}",
         )
 
-    old_public_id: str | None = None
-    if normalized_target == "question":
-        old_public_id = q.question_image_id
-        q.question_image_url = result["url"]
-        q.question_image_id = result["public_id"]
-    else:
-        imgs = dict(q.option_images or {})
-        old_public_id = cloudinary_public_id_from_url(imgs.get(normalized_target))
-        imgs[normalized_target] = result["url"]
-        q.option_images = imgs
+    def _persist_question_image() -> str | None:
+        locked_test = (
+            db.query(Test).filter(Test.id == test_id).with_for_update().first()
+        )
+        if not locked_test:
+            raise HTTPException(status_code=404, detail="Test not found")
+        if _test_has_attempts(db, test_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot modify question images after a test has attempts",
+            )
+        locked_q = db.query(Question).filter(Question.id == question_id).first()
+        if not locked_q:
+            raise HTTPException(status_code=404, detail="Question not found")
+
+        previous_public_id: str | None = None
+        if normalized_target == "question":
+            previous_public_id = locked_q.question_image_id
+            locked_q.question_image_url = result["url"]
+            locked_q.question_image_id = result["public_id"]
+        else:
+            imgs = dict(locked_q.option_images or {})
+            previous_public_id = cloudinary_public_id_from_url(
+                imgs.get(normalized_target)
+            )
+            imgs[normalized_target] = result["url"]
+            locked_q.option_images = imgs
+        db.commit()
+        return previous_public_id
 
     try:
-        await run_in_threadpool(db.commit)
+        old_public_id = await run_in_threadpool(_persist_question_image)
     except Exception:
         await run_in_threadpool(db.rollback)
         await run_in_threadpool(_safe_delete_images, [result.get("public_id")])
@@ -449,6 +535,14 @@ def delete_question_image(
     q = db.query(Question).filter(Question.id == question_id).first()
     if not q:
         raise HTTPException(status_code=404, detail="Not found")
+    test = db.query(Test).filter(Test.id == q.test_id).with_for_update().first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+    if _test_has_attempts(db, q.test_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot modify question images after a test has attempts",
+        )
 
     old_public_id: str | None = None
     if normalized_target == "question":
@@ -501,6 +595,11 @@ def delete_question(
     test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
+    if _test_has_attempts(db, test_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete questions from a test that already has attempts",
+        )
 
     image_public_ids = _collect_question_image_public_ids(q)
 

@@ -14,6 +14,7 @@ import { Textarea } from '../components/ui/textarea'
 import { CustomSelect } from '../components/ui/select'
 import { Bookmark, BookmarkX, ChevronDown, ChevronUp, Search, StickyNote, X, Check } from 'lucide-react'
 import Spinner from '../components/shared/Spinner'
+import ErrorState from '../components/shared/ErrorState'
 import MathText from '../components/shared/MathText'
 import OptionImage from '../components/test/OptionImage'
 import clsx from 'clsx'
@@ -153,7 +154,13 @@ function BookmarkHeader({ bm, open, onToggle, onRemove, removing }: BookmarkHead
         role="button" tabIndex={0} aria-expanded={open}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
         onClick={onToggle}>
-        <div className="text-foreground text-sm leading-snug line-clamp-2"><MathText>{bm.question_text}</MathText></div>
+        {bm.content_redacted ? (
+          <p className="text-muted-foreground text-sm italic leading-snug">
+            Question hidden until you submit this test
+          </p>
+        ) : (
+          <div className="text-foreground text-sm leading-snug line-clamp-2"><MathText>{bm.question_text}</MathText></div>
+        )}
         <div className="flex items-center gap-2 mt-2 flex-wrap">
           <Badge variant="outline" className={`h-5 px-2 text-[10px] tracking-wide ${typeClass(bm.question_type)}`}>
             {bm.question_type?.toUpperCase()}
@@ -191,21 +198,29 @@ export interface BookmarkDetailsProps {
 function BookmarkDetails({ bm }: BookmarkDetailsProps) {
   return (
     <div className="border-t theme-border pt-3 mt-3 space-y-3">
-      {bm.question_image_url && (
-        <img
-          src={bm.question_image_url}
-          alt="Question illustration"
-          loading="lazy"
-          decoding="async"
-          className="max-h-64 max-w-full rounded border bg-muted object-contain border-border"
-        />
+      {bm.content_redacted ? (
+        <p className="text-xs text-muted-foreground rounded-lg border border-border bg-muted/40 px-3 py-2">
+          Question text, options, and images will appear here after you submit this test.
+        </p>
+      ) : (
+        <>
+          {bm.question_image_url && (
+            <img
+              src={bm.question_image_url}
+              alt="Question illustration"
+              loading="lazy"
+              decoding="async"
+              className="max-h-64 max-w-full rounded border bg-muted object-contain border-border"
+            />
+          )}
+          <BookmarkOptions
+            options={bm.options}
+            correctAnswer={bm.correct_answer}
+            optionImages={bm.option_images}
+          />
+          {bm.question_type === 'nat' && <NatAnswer correctAnswer={bm.correct_answer} />}
+        </>
       )}
-      <BookmarkOptions
-        options={bm.options}
-        correctAnswer={bm.correct_answer}
-        optionImages={bm.option_images}
-      />
-      {bm.question_type === 'nat' && <NatAnswer correctAnswer={bm.correct_answer} />}
       <BookmarkNoteEditor bm={bm} />
     </div>
   )
@@ -308,13 +323,24 @@ function BookmarkList({ items, onRemove }: BookmarkListProps) {
 
 export interface RenderBookmarksBodyProps {
   loading: boolean
+  error: boolean
   bookmarks: BookmarkItem[]
   filtered: BookmarkItem[]
   onRemove: (questionId: number) => void
+  onRetry: () => void
 }
 
-function renderBookmarksBody({ loading, bookmarks, filtered, onRemove }: RenderBookmarksBodyProps) {
+function renderBookmarksBody({ loading, error, bookmarks, filtered, onRemove, onRetry }: RenderBookmarksBodyProps) {
   if (loading) return <BookmarksLoading />
+  if (error) {
+    return (
+      <ErrorState
+        title="Couldn't load bookmarks"
+        message="Please check your connection and try again."
+        onRetry={onRetry}
+      />
+    )
+  }
   if (bookmarks.length === 0) return <EmptyBookmarks />
   if (filtered.length === 0) return <NoMatches />
   return <BookmarkList items={filtered} onRemove={onRemove} />
@@ -323,7 +349,7 @@ function renderBookmarksBody({ loading, bookmarks, filtered, onRemove }: RenderB
 // --- Orchestrator: now thin ---
 
 export default function BookmarksPage() {
-  const { data: bookmarksData, isLoading: loading, mutate } = useSWR<BookmarkItem[]>('/bookmarks', fetcher)
+  const { data: bookmarksData, isLoading: loading, error, mutate } = useSWR<BookmarkItem[]>('/bookmarks', fetcher)
   const bookmarks = bookmarksData || []
   const [search, setSearch] = useState('')
   const [filterSubject, setFilterSubject] = useState('all')
@@ -348,31 +374,44 @@ export default function BookmarksPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3 transition-colors duration-200">
             <Bookmark size={26} className="text-primary" /> Bookmarks
           </h1>
-          <p className="text-muted-foreground mt-1 transition-colors duration-200">
-            {bookmarks.length} saved question{bookmarks.length !== 1 ? 's' : ''}
-          </p>
+          {loading ? (
+            <div className="h-4 w-32 bg-muted rounded animate-pulse mt-2" aria-label="Loading bookmark count" />
+          ) : !error ? (
+            <p className="text-muted-foreground mt-1 transition-colors duration-200">
+              {bookmarks.length} saved question{bookmarks.length !== 1 ? 's' : ''}
+            </p>
+          ) : null}
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input id="bookmarks-search" name="bookmarksSearch" value={search} onChange={e => setSearch(e.target.value)} autoComplete="off"
-              placeholder="Search questions or notes..."
-              className="h-9 pl-10 text-sm bg-[var(--bg-card)]" />
+        {!loading && !error && bookmarks.length > 0 && (
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input id="bookmarks-search" name="bookmarksSearch" value={search} onChange={e => setSearch(e.target.value)} autoComplete="off"
+                placeholder="Search questions or notes..."
+                className="h-9 pl-10 text-sm bg-[var(--bg-card)]" />
+            </div>
+            {subjects.length > 1 && (
+              <CustomSelect
+                id="bookmarks-subject"
+                name="bookmarksSubject"
+                value={filterSubject}
+                onChange={val => setFilterSubject(val)}
+                options={subjects.map(s => ({ value: s, label: s === 'all' ? 'All subjects' : s }))}
+                triggerClassName="h-9 w-full sm:w-40 bg-[var(--bg-card)]"
+              />
+            )}
           </div>
-          {subjects.length > 1 && (
-            <CustomSelect
-              id="bookmarks-subject"
-              name="bookmarksSubject"
-              value={filterSubject}
-              onChange={val => setFilterSubject(val)}
-              options={subjects.map(s => ({ value: s, label: s === 'all' ? 'All subjects' : s }))}
-              triggerClassName="h-9 w-full sm:w-40 bg-[var(--bg-card)]"
-            />
-          )}
-        </div>
+        )}
 
-        {renderBookmarksBody({ loading, bookmarks, filtered, onRemove })}
+        {renderBookmarksBody({
+          loading,
+          error: Boolean(error),
+          bookmarks,
+          filtered,
+          onRemove,
+          onRetry: () => void mutate(),
+        })}
       </div>
     </Layout>
   )

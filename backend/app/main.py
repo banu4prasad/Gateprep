@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi_cache import FastAPICache
 from fastapi_cache.backends.inmemory import InMemoryBackend
 from fastapi_cache.backends.redis import RedisBackend
@@ -118,6 +119,41 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # ty
 # Added first = innermost: the CSRF/SlowAPI middlewares below stream response
 # chunks, so an outer GZip would never see a single small body and would
 # ignore minimum_size (compressing even tiny responses).
+_LOCAL_DOC_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+_HSTS_VALUE = "max-age=63072000; includeSubDomains"
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Attach baseline security headers to API responses.
+
+    Skips strict CSP on local Swagger/ReDoc docs and downloadable HTML reports
+    so neither local API docs nor offline result files break.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        headers = response.headers
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        headers.setdefault("Permissions-Policy", _PERMISSIONS_POLICY)
+        headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+
+        is_local = _is_local_origin(settings.FRONTEND_URL)
+        if not is_local:
+            headers.setdefault("Strict-Transport-Security", _HSTS_VALUE)
+
+        path = request.url.path
+        skip_csp = path.endswith("/result.html") or (
+            is_local and path in _LOCAL_DOC_PATHS
+        )
+        if not skip_csp:
+            headers.setdefault("Content-Security-Policy", _API_CSP)
+        return response
+
+
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(CSRFHeaderMiddleware)
 app.add_middleware(SlowAPIMiddleware)
@@ -128,6 +164,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Accept", "X-Requested-With"],
 )
+# Outermost: attaches headers to CORS preflights, CSRF 403s, and SlowAPI 429s
+# without short-circuiting or altering CORS behavior.
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(auth.router)
 app.include_router(admin.router)

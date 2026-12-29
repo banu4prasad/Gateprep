@@ -49,6 +49,7 @@ export interface BookmarkToggleResponse { bookmarked: boolean }
 
 // TODO(response_model): option_images typed as string|null per app write paths (admin/questions.py upload/delete/NAT clear); backend BookmarkOut types it as Optional[dict]; replace with generated BookmarkOut once backend types option_images.
 export interface BookmarkItem {
+  content_redacted?: boolean
   correct_answer?: string | null
   created_at: string
   id: number

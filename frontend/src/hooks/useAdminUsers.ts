@@ -10,6 +10,7 @@ export interface AdminUsersResult {
   pageIndex: number
   users: AdminUser[]
   loading: boolean
+  error: unknown
   totalUsers: number
   pendingUsers: number
   searchInput: string
@@ -55,7 +56,7 @@ export default function useAdminUsers(): AdminUsersResult {
   if (currentCursor) params.set('cursor', currentCursor)
   if (searchQuery) params.set('q', searchQuery)
 
-  const { data: usersData, isLoading: loading, mutate } = useSWR<AdminUsersResponse>(`/admin/users?${params.toString()}`, fetcher)
+  const { data: usersData, isLoading: loading, error, mutate } = useSWR<AdminUsersResponse>(`/admin/users?${params.toString()}`, fetcher)
   const safeUsersData = usersData || {}
   const users = usersData?.items || []
   const usersById = useMemo(() => new Map(users.map(user => [user.id, user])), [users])
@@ -210,6 +211,7 @@ export default function useAdminUsers(): AdminUsersResult {
     pageIndex,
     users,
     loading,
+    error,
     totalUsers,
     pendingUsers,
     searchInput,

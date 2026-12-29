@@ -863,6 +863,11 @@ export interface components {
         };
         /** BookmarkOut */
         BookmarkOut: {
+            /**
+             * Content Redacted
+             * @default false
+             */
+            content_redacted: boolean;
             /** Correct Answer */
             correct_answer?: string | null;
             /**

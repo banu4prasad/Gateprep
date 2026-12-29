@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { AxiosHeaders } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +20,7 @@ const missingAttemptReferences: Array<TestAutosaveParams['attemptRef']['current'
 
 describe('useTestAutosave', () => {
   afterEach(() => {
+    cleanup()
     vi.clearAllTimers()
     vi.useRealTimers()
     vi.clearAllMocks()
@@ -319,5 +320,219 @@ describe('useTestAutosave', () => {
     expect(testAPI.saveAnswers).toHaveBeenLastCalledWith(7, 3, [
       { question_id: 1, selected_answer: 'A', time_spent_seconds: 30 },
     ])
+  })
+
+  describe('status reporting, offline recovery, practice mode, and lifecycle saves', () => {
+    const savedResponse = (message = 'Saved') => ({
+      data: { message },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    })
+
+    it('reports saving -> error -> saved recovery transitions', async () => {
+      vi.useFakeTimers()
+      let rejectFirst: (err: Error) => void = () => {}
+      vi.mocked(testAPI.saveAnswers)
+        .mockReturnValueOnce(new Promise((_, reject) => { rejectFirst = reject }))
+        .mockResolvedValueOnce(savedResponse())
+
+      const { result } = renderHook(() => useTestAutosave({
+        attempt: { id: 3 },
+        attemptNumber: 1,
+        isPreview: false,
+        answersRef: { current: { 1: 'A' } },
+        timingsRef: { current: { 1: 5 } },
+        attemptRef: { current: { id: 3 } },
+        testIdRef: { current: 7 },
+        submitLockRef: { current: false },
+      }))
+
+      expect(result.current.saveStatus).toBe('idle')
+      expect(result.current.isBrowserOnly).toBe(false)
+
+      act(() => { vi.advanceTimersByTime(30000) })
+      expect(result.current.saveStatus).toBe('saving')
+
+      await act(async () => { rejectFirst(new Error('500')) })
+      expect(result.current.saveStatus).toBe('error')
+      expect(result.current.lastSavedAt).toBeNull()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(result.current.saveStatus).toBe('saved')
+      expect(result.current.lastSavedAt).toBeInstanceOf(Date)
+    })
+
+    it('reports offline state and retries when browser comes back online', async () => {
+      vi.useFakeTimers()
+      const onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+      vi.mocked(testAPI.saveAnswers)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(savedResponse())
+
+      const { result } = renderHook(() => useTestAutosave({
+        attempt: { id: 3 },
+        attemptNumber: 1,
+        isPreview: false,
+        answersRef: { current: { 1: 'A' } },
+        timingsRef: { current: {} },
+        attemptRef: { current: { id: 3 } },
+        testIdRef: { current: 7 },
+        submitLockRef: { current: false },
+      }))
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(result.current.saveStatus).toBe('offline')
+
+      onlineSpy.mockReturnValue(true)
+      await act(async () => { window.dispatchEvent(new Event('online')) })
+      expect(testAPI.saveAnswers).toHaveBeenCalledTimes(2)
+      expect(result.current.saveStatus).toBe('saved')
+      onlineSpy.mockRestore()
+    })
+
+    it('restores saved or idle status on reconnect when snapshot is unchanged', async () => {
+      vi.useFakeTimers()
+      vi.mocked(testAPI.saveAnswers).mockResolvedValueOnce(savedResponse())
+
+      const { result } = renderHook(() => useTestAutosave({
+        attempt: { id: 3 },
+        attemptNumber: 1,
+        isPreview: false,
+        answersRef: { current: { 1: 'A' } },
+        timingsRef: { current: {} },
+        attemptRef: { current: { id: 3 } },
+        testIdRef: { current: 7 },
+        submitLockRef: { current: false },
+      }))
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(result.current.saveStatus).toBe('saved')
+      expect(testAPI.saveAnswers).toHaveBeenCalledTimes(1)
+
+      act(() => { window.dispatchEvent(new Event('offline')) })
+      expect(result.current.saveStatus).toBe('offline')
+
+      act(() => { window.dispatchEvent(new Event('online')) })
+      expect(result.current.saveStatus).toBe('saved')
+      expect(testAPI.saveAnswers).toHaveBeenCalledTimes(1)
+
+      // When no snapshot has been saved yet and no valid target exists, reconnect returns to idle.
+      const { result: idleResult } = renderHook(() => useTestAutosave({
+        attempt: { id: 4 },
+        attemptNumber: 1,
+        isPreview: false,
+        answersRef: { current: {} },
+        timingsRef: { current: {} },
+        attemptRef: { current: null },
+        testIdRef: { current: undefined },
+        submitLockRef: { current: false },
+      }))
+      act(() => { window.dispatchEvent(new Event('offline')) })
+      expect(idleResult.current.saveStatus).toBe('offline')
+      act(() => { window.dispatchEvent(new Event('online')) })
+      expect(idleResult.current.saveStatus).toBe('idle')
+    })
+
+    it('marks practice mode as browser-only without network saves', () => {
+      vi.useFakeTimers()
+      const initialProps: { isPreview: boolean; attemptNumber?: number | string } = {
+        isPreview: false,
+        attemptNumber: 2,
+      }
+      const { result, rerender } = renderHook(
+        ({ isPreview, attemptNumber }: { isPreview: boolean; attemptNumber?: number | string }) =>
+          useTestAutosave({
+            attempt: { id: 3 },
+            attemptNumber,
+            isPreview,
+            answersRef: { current: { 1: 'A' } },
+            timingsRef: { current: {} },
+            attemptRef: { current: { id: 3 } },
+            testIdRef: { current: 7 },
+            submitLockRef: { current: false },
+          }),
+        { initialProps },
+      )
+
+      expect(result.current.isBrowserOnly).toBe(true)
+      expect(result.current.saveStatus).toBe('practice')
+      act(() => { vi.advanceTimersByTime(30000) })
+      expect(testAPI.saveAnswers).not.toHaveBeenCalled()
+
+      rerender({ isPreview: false, attemptNumber: '2' })
+      expect(result.current.isBrowserOnly).toBe(true)
+      expect(result.current.saveStatus).toBe('practice')
+
+      rerender({ isPreview: true, attemptNumber: 1 })
+      expect(result.current.isBrowserOnly).toBe(true)
+      expect(result.current.saveStatus).toBe('practice')
+    })
+
+    it('switches to practice browser-only mode when server replies with browser-only message', async () => {
+      vi.useFakeTimers()
+      vi.mocked(testAPI.saveAnswers).mockResolvedValue(
+        savedResponse('Practice answers are kept in browser until submit'),
+      )
+      const answersRef: TestAutosaveParams['answersRef'] = { current: { 1: 'A' } }
+      const { result } = renderHook(() => useTestAutosave({
+        attempt: { id: 3 },
+        isPreview: false,
+        answersRef,
+        timingsRef: { current: {} },
+        attemptRef: { current: { id: 3 } },
+        testIdRef: { current: 7 },
+        submitLockRef: { current: false },
+      }))
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(result.current.isBrowserOnly).toBe(true)
+      expect(result.current.saveStatus).toBe('practice')
+
+      answersRef.current = { 1: 'B' }
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(testAPI.saveAnswers).toHaveBeenCalledTimes(1)
+    })
+
+    it('triggers keepalive fetch on visibilitychange hidden and respects submitLockRef', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ message: 'Saved' }),
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      const visSpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      const submitLockRef = { current: false }
+
+      renderHook(() => useTestAutosave({
+        attempt: { id: 3 },
+        attemptNumber: 1,
+        isPreview: false,
+        answersRef: { current: { 1: 'A' } },
+        timingsRef: { current: { 1: 4 } },
+        attemptRef: { current: { id: 3 } },
+        testIdRef: { current: 7 },
+        submitLockRef,
+      }))
+
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(fetchMock).toHaveBeenCalledOnce()
+      const [url, init] = fetchMock.mock.calls[0]
+      expect(String(url)).toContain('/tests/7/attempt/3/save')
+      expect(init.keepalive).toBe(true)
+      expect(init.credentials).toBe('include')
+      expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest')
+
+      submitLockRef.current = true
+      await act(async () => {
+        window.dispatchEvent(new Event('beforeunload'))
+      })
+      expect(fetchMock).toHaveBeenCalledOnce()
+
+      visSpy.mockRestore()
+      vi.unstubAllGlobals()
+    })
   })
 })

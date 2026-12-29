@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import require_aspirant
@@ -15,9 +15,11 @@ from app.services.cloudinary_service import (
 
 router = APIRouter(prefix="/bookmarks", tags=["Bookmarks"])
 
+MAX_BOOKMARK_NOTE_LENGTH = 2000
+
 
 class BookmarkNote(BaseModel):
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=MAX_BOOKMARK_NOTE_LENGTH)
 
 
 class BookmarkOut(BaseModel):
@@ -36,6 +38,7 @@ class BookmarkOut(BaseModel):
     created_at: datetime
     test_id: int
     test_title: str
+    content_redacted: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -69,13 +72,28 @@ def toggle_bookmark(
         db.delete(existing)
         db.commit()
         return {"bookmarked": False, "message": "Bookmark removed"}
-    else:
-        bookmark = Bookmark(
-            user_id=current_user.id, question_id=question_id, note=payload.note
+
+    has_attempt = (
+        db.query(TestAttempt.id)
+        .filter(
+            TestAttempt.user_id == current_user.id,
+            TestAttempt.test_id == question.test_id,
         )
-        db.add(bookmark)
-        db.commit()
-        return {"bookmarked": True, "message": "Bookmarked"}
+        .first()
+        is not None
+    )
+    if not has_attempt:
+        raise HTTPException(
+            status_code=403,
+            detail="Start this test before bookmarking its questions",
+        )
+
+    bookmark = Bookmark(
+        user_id=current_user.id, question_id=question_id, note=payload.note
+    )
+    db.add(bookmark)
+    db.commit()
+    return {"bookmarked": True, "message": "Bookmarked"}
 
 
 def _fetch_user_bookmarks(db: Session, user_id: int) -> List[Bookmark]:
@@ -92,12 +110,17 @@ def _fetch_user_bookmarks(db: Session, user_id: int) -> List[Bookmark]:
     )
 
 
-def _answer_visible_test_ids(
+def _bookmark_visibility(
     db: Session, user_id: int, test_ids: set[int]
-) -> set[int]:
-    """Only reveal keys after submission, and never during an active attempt."""
+) -> tuple[set[int], set[int]]:
+    """Return (content_visible_test_ids, answer_visible_test_ids).
+
+    Question content stays visible once the user has a submitted attempt
+    (including during practice reattempts). Answer keys stay hidden during
+    any active in-progress attempt.
+    """
     if not test_ids:
-        return set()
+        return set(), set()
 
     attempts = (
         db.query(TestAttempt.test_id, TestAttempt.status)
@@ -113,14 +136,37 @@ def _answer_visible_test_ids(
     in_progress_test_ids = {
         test_id for test_id, status in attempts if status == TestStatus.in_progress
     }
-    return submitted_test_ids - in_progress_test_ids
+    return submitted_test_ids, submitted_test_ids - in_progress_test_ids
 
 
 def _format_bookmark(
-    bookmark: Bookmark, include_correct_answer: bool = False
+    bookmark: Bookmark,
+    *,
+    include_content: bool = True,
+    include_correct_answer: bool = False,
 ) -> BookmarkOut:
     """Helper function to format a Bookmark ORM model into a BookmarkOut schema."""
     q = bookmark.question
+    if not include_content:
+        return BookmarkOut(
+            id=bookmark.id,
+            question_id=q.id,
+            question_text="",
+            question_type=q.question_type,
+            question_image_url=None,
+            options=[],
+            option_images=None,
+            correct_answer=None,
+            marks=q.marks,
+            subject=q.subject,
+            topic=q.topic,
+            note=bookmark.note,
+            created_at=bookmark.created_at,
+            test_id=q.test_id,
+            test_title=q.test.title,
+            content_redacted=True,
+        )
+
     return BookmarkOut(
         id=bookmark.id,
         question_id=q.id,
@@ -137,6 +183,7 @@ def _format_bookmark(
         created_at=bookmark.created_at,
         test_id=q.test_id,
         test_title=q.test.title,
+        content_redacted=False,
     )
 
 
@@ -147,10 +194,13 @@ def get_bookmarks(
     """Get all bookmarked questions for current user."""
     bookmarks = _fetch_user_bookmarks(db, current_user.id)
     test_ids = {bookmark.question.test_id for bookmark in bookmarks}
-    answer_visible_test_ids = _answer_visible_test_ids(db, current_user.id, test_ids)
+    content_visible_test_ids, answer_visible_test_ids = _bookmark_visibility(
+        db, current_user.id, test_ids
+    )
     return [
         _format_bookmark(
             bookmark,
+            include_content=bookmark.question.test_id in content_visible_test_ids,
             include_correct_answer=bookmark.question.test_id in answer_visible_test_ids,
         )
         for bookmark in bookmarks

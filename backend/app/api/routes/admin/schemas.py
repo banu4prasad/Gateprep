@@ -199,8 +199,11 @@ class QuestionIn(QuestionValidationMixin):
     subject: Optional[str] = None
     topic: Optional[str] = None
 
+MAX_BULK_QUESTIONS = 500
+
+
 class QuestionsBulk(BaseModel):
-    questions: List[QuestionIn]
+    questions: List[QuestionIn] = Field(..., max_length=MAX_BULK_QUESTIONS)
 
 class QuestionFileImport(QuestionValidationMixin):
     model_config = ConfigDict(extra="forbid")

@@ -13,6 +13,7 @@ from app.services.cloudinary_service import (
     cloudinary_public_id_from_url,
     delete_image,
 )
+from .helpers import _test_has_attempts
 from .schemas import (
     AdminMessageOut,
     AdminTestCreateOut,
@@ -127,7 +128,7 @@ def update_test(
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
-    test = db.query(Test).filter(Test.id == test_id).first()
+    test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Not found")
 
@@ -145,6 +146,15 @@ def update_test(
     # exclude_unset (not exclude_none): an explicit null clears a nullable column.
     # Null for NOT NULL columns is rejected by TestPatch before we get here.
     update_data = payload.model_dump(exclude_unset=True)
+    if (
+        "duration_minutes" in update_data
+        and update_data["duration_minutes"] != test.duration_minutes
+        and _test_has_attempts(db, test_id)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot change duration after a test has attempts",
+        )
     if "series_id" in update_data:
         _ensure_series_exists(db, update_data["series_id"])
 
@@ -162,9 +172,15 @@ def delete_test(
     db: Session = Depends(get_db),
     _=Depends(require_admin),
 ):
-    test = db.query(Test).filter(Test.id == test_id).first()
+    test = db.query(Test).filter(Test.id == test_id).with_for_update().first()
     if not test:
         raise HTTPException(status_code=404, detail="Not found")
+
+    if _test_has_attempts(db, test_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete a test that already has attempts",
+        )
 
     # Only the image columns: full Question rows carry question_text and options.
     question_rows = (

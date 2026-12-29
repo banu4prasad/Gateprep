@@ -10,6 +10,7 @@ import type { NavigationStep, NavigationType } from '../hooks/useTestNavigation'
 import { BookOpen, ArrowRight, ChevronRight, CheckCircle } from 'lucide-react'
 import clsx from 'clsx'
 import { TestCardSkeleton } from '../components/shared/Skeletons'
+import ErrorState from '../components/shared/ErrorState'
 import TestMetaRow from '../components/shared/TestMetaRow'
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -284,13 +285,32 @@ export interface TestListProps {
   history: Record<number, HistoryItem | undefined>
   breadcrumbs: string[]
   goBack: (index: number) => void
+  historyError?: boolean
+  onRetryHistory?: () => void
 }
 
-function TestList({ filteredTests, history, breadcrumbs, goBack }: TestListProps) {
+function TestList({
+  filteredTests,
+  history,
+  breadcrumbs,
+  goBack,
+  historyError = false,
+  onRetryHistory,
+}: TestListProps) {
   return (
     <Layout>
       <div className="max-w-3xl mx-auto animate-fade-in">
         <SectionHeading breadcrumbs={breadcrumbs} onBack={goBack} />
+        {historyError && (
+          <div className="mb-4">
+            <ErrorState
+              compact
+              title="Couldn't load your attempt history"
+              message="Completion status and scores may be unavailable."
+              onRetry={onRetryHistory}
+            />
+          </div>
+        )}
         {filteredTests.length === 0 ? (
           <Card className="border-border">
             <CardContent className="p-12 text-center flex flex-col items-center">
@@ -329,6 +349,8 @@ export interface ResolveViewProps {
   push: (type: NavigationType, value: string) => void
   goBack: (index: number) => void
   breadcrumbs: string[]
+  historyError?: boolean
+  onRetryHistory?: () => void
 }
 
 type ViewComponent = typeof CategoryPicker | typeof WeeklyQuizSubjects | typeof TestSeriesPicker | typeof TestTypePicker | typeof TopicWiseSubjects | typeof TestList
@@ -353,8 +375,18 @@ function resolveView(props: ResolveViewProps) {
 }
 
 export default function TestsPage() {
-  const { data: testsData, isLoading: testsLoading } = useSWR<TestCatalogItem[]>('/tests', fetcher)
-  const { data: historyData, isLoading: historyLoading } = useSWR<HistoryItem[]>('/tests/my/history', fetcher)
+  const {
+    data: testsData,
+    isLoading: testsLoading,
+    error: testsError,
+    mutate: mutateTests,
+  } = useSWR<TestCatalogItem[]>('/tests', fetcher)
+  const {
+    data: historyData,
+    isLoading: historyLoading,
+    error: historyError,
+    mutate: mutateHistory,
+  } = useSWR<HistoryItem[]>('/tests/my/history', fetcher)
 
   const loading = testsLoading || historyLoading
   const tests = testsData || []
@@ -385,5 +417,38 @@ export default function TestsPage() {
     )
   }
 
-  return resolveView({ nav, currentNav, tests, filteredTests, history, push, goBack, breadcrumbs })
+  if (testsError) {
+    return (
+      <Layout>
+        <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
+          {nav.length === 0 ? (
+            <h1 className="text-2xl font-bold text-foreground transition-colors duration-200">Tests</h1>
+          ) : (
+            <SectionHeading breadcrumbs={breadcrumbs} onBack={goBack} />
+          )}
+          <ErrorState
+            title="Couldn't load tests"
+            message="Please check your connection and try again."
+            onRetry={() => {
+              void mutateTests()
+              if (historyError) void mutateHistory()
+            }}
+          />
+        </div>
+      </Layout>
+    )
+  }
+
+  return resolveView({
+    nav,
+    currentNav,
+    tests,
+    filteredTests,
+    history,
+    push,
+    goBack,
+    breadcrumbs,
+    historyError: Boolean(historyError),
+    onRetryHistory: () => void mutateHistory(),
+  })
 }
