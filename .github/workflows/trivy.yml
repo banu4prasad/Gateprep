@@ -117,10 +117,19 @@ jobs:
                   loc = res.get("locations", [{}])[0].get("physicalLocation", {})
                   uri = loc.get("artifactLocation", {}).get("uri", "")
                   line = loc.get("region", {}).get("startLine", "")
-                  msg = res.get("message", {}).get("text", "").splitlines()[0]
+                  msg = res.get("message", {}).get("text", "").strip()
                   level = res.get("level")
                   rule_id = res.get("ruleId")
-                  print(f"[{level}] {rule_id} {uri}:{line} - {msg}")
+                  print(f"[{level}] {rule_id} {uri}:{line}\n{msg}\n---")
+          '
+
+      - name: Inspect backend Python packaging on failure
+        if: failure() && matrix.name == 'backend'
+        run: |
+          docker run --rm --entrypoint "" "gateprep-backend:${{ github.sha }}" sh -c '
+            python -m pip show setuptools wheel jaraco.context || true
+            echo "=== setuptools paths ==="
+            find / -iname "*setuptools*" 2>/dev/null | head -n 80
           '
 
       - name: Upload ${{ matrix.name }} SARIF
