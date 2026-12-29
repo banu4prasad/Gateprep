@@ -99,6 +99,9 @@ jobs:
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
           ignore-unfixed: true
+          # Avoid false-positive phantom setuptools@70.3.0 from pip 26.x's bundled
+          # upstream build SBOM (actual runtime setuptools>=84.2.1 is still scanned).
+          skip-files: "**/pip/_vendor/bom.cdx.json"
           format: sarif
           output: "trivy-${{ matrix.name }}.sarif"
           exit-code: "1"
