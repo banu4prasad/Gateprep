@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import Layout from '../components/shared/Layout'
 import { fetcher } from '../api/api'
+import { formatDateIN } from '../utils/dateFormat'
 import type { LeaderboardEntry, LeaderboardResponse } from '../types/api'
 import useSWR from 'swr'
 import { Trophy, ArrowLeft, Medal, Crown, RotateCcw } from 'lucide-react'
@@ -50,14 +51,7 @@ export function getPodiumOrder<T>(entries: T[] = []): T[] {
 }
 
 export function formatLeaderboardDate(value: string | null | undefined): string {
-  if (!value) return '—'
-
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return '—'
-  }
-
-  return date.toLocaleDateString('en-IN')
+  return formatDateIN(value)
 }
 
 export function getPercentageTone(percentage: number): string {
@@ -69,7 +63,7 @@ export function getPercentageTone(percentage: number): string {
 function LeaderboardLoadingState() {
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-muted-foreground text-sm">
             <ArrowLeft size={15}/> Back to Tests
@@ -108,7 +102,7 @@ function LeaderboardNotFoundState() {
 function LeaderboardErrorState({ onRetry }: { onRetry: () => void }) {
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground text-sm w-fit">
           <ArrowLeft size={15} /> Back to Tests
         </Link>
@@ -321,7 +315,7 @@ export default function LeaderboardPage() {
 
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-muted-foreground text-sm">
             <ArrowLeft size={15}/> Back to Tests
@@ -345,38 +339,40 @@ export default function LeaderboardPage() {
               <LeaderboardPodium entries={data.leaderboard} />
             )}
             <LeaderboardTable entries={data.leaderboard} />
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs text-muted-foreground">
-                {`Showing ${offset + 1}–${Math.min(
-                  offset + data.leaderboard.length,
-                  data.total_participants
-                )} of ${data.total_participants}`}
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={offset === 0}
-                  onClick={() => setPageState({
-                    testId,
-                    offset: Math.max(0, offset - LEADERBOARD_PAGE_SIZE),
-                  })}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={offset + data.leaderboard.length >= data.total_participants}
-                  onClick={() => setPageState({
-                    testId,
-                    offset: offset + LEADERBOARD_PAGE_SIZE,
-                  })}
-                >
-                  Next
-                </Button>
+            {(data.total_participants > LEADERBOARD_PAGE_SIZE || offset > 0) && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">
+                  {`Showing ${offset + 1}–${Math.min(
+                    offset + data.leaderboard.length,
+                    data.total_participants
+                  )} of ${data.total_participants}`}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={offset === 0}
+                    onClick={() => setPageState({
+                      testId,
+                      offset: Math.max(0, offset - LEADERBOARD_PAGE_SIZE),
+                    })}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={offset + data.leaderboard.length >= data.total_participants}
+                    onClick={() => setPageState({
+                      testId,
+                      offset: offset + LEADERBOARD_PAGE_SIZE,
+                    })}
+                  >
+                    Next
+                  </Button>
+                </div>
               </div>
-            </div>
+            )}
             <p className="text-center text-muted-foreground text-xs">
               Only first attempts count toward rankings. Reattempts are for practice only.
             </p>

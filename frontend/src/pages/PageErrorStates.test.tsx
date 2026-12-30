@@ -69,8 +69,10 @@ describe('API error vs empty states across data pages', () => {
   it('Dashboard shows error with Retry instead of empty state and retries failed keys', () => {
     const mutateTests = vi.fn()
     const mutateHistory = vi.fn()
+    const mutateInProgress = vi.fn()
     mockedUseSWR.mockImplementation((key) => {
       if (key === '/tests') return swrState({ error: new Error('500'), mutate: mutateTests })
+      if (key === '/tests/my/in-progress') return swrState({ error: new Error('500'), mutate: mutateInProgress })
       return swrState({ error: new Error('500'), mutate: mutateHistory })
     })
 
@@ -79,11 +81,12 @@ describe('API error vs empty states across data pages', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByText("Couldn't load tests")).toBeInTheDocument()
     expect(screen.queryByText(/No tests available yet/i)).not.toBeInTheDocument()
-    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(screen.getAllByText('—')).toHaveLength(4)
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(mutateTests).toHaveBeenCalledOnce()
     expect(mutateHistory).toHaveBeenCalledOnce()
+    expect(mutateInProgress).toHaveBeenCalledOnce()
   })
 
   it('Tests shows error with Retry instead of 0-test categories', () => {

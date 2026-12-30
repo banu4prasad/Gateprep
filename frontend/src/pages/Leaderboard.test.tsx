@@ -32,7 +32,7 @@ describe('Leaderboard helpers', () => {
   })
 
   it('formats dates with the Indian locale and null-safe fallback', () => {
-    expect(formatLeaderboardDate('2025-02-14T00:00:00Z')).toBe('14/2/2025')
+    expect(formatLeaderboardDate('2025-02-14T00:00:00Z')).toBe('14 Feb 2025')
     expect(formatLeaderboardDate(null)).toBe('—')
   })
 })

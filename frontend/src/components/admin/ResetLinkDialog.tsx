@@ -7,6 +7,7 @@ import {
   DialogDescription, DialogFooter, DialogClose,
 } from '@/components/ui/dialog'
 import type { PasswordResetResponse } from '@/types/api'
+import { formatDateTimeIN } from '@/utils/dateFormat'
 import type { ReactElement } from 'react'
 
 export type ResetLink = PasswordResetResponse
@@ -48,10 +49,7 @@ export default function ResetLinkDialog({ resetLink, onClose, onCopy }: ResetLin
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            Expires {resetLink && new Date(resetLink.expires_at).toLocaleString('en-IN', {
-              day: '2-digit', month: 'short', year: 'numeric',
-              hour: '2-digit', minute: '2-digit',
-            })}
+            Expires {resetLink ? formatDateTimeIN(resetLink.expires_at) : '—'}
           </p>
         </div>
 

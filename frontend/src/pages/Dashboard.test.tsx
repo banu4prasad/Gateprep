@@ -56,13 +56,13 @@ describe('DashboardTestCard actions', () => {
     cleanup()
   })
 
-  it('renders Start Test when not done', () => {
+  it('renders View Instructions when not done', () => {
     render(
       <MemoryRouter>
         <DashboardTestCard testItem={mockTest} attempt={undefined} done={false} percentage={null} />
       </MemoryRouter>
     )
-    const link = screen.getByRole('link', { name: /start test/i })
+    const link = screen.getByRole('link', { name: /view instructions/i })
     expect(link.getAttribute('href')).toBe('/tests/42')
     expect(screen.queryByText(/retake/i)).toBeNull()
     expect(screen.queryByText(/view result/i)).toBeNull()

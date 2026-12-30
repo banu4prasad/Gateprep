@@ -71,7 +71,7 @@ describe('MyResults and Tests layout polish', () => {
     )
 
     const heading = screen.getByRole('heading', { name: 'My Results' })
-    const wrapper = heading.closest('.max-w-2xl')
+    const wrapper = heading.closest('.max-w-4xl')
     expect(wrapper).toHaveClass('mx-auto')
     expect(screen.getByText('No completed tests yet')).toBeInTheDocument()
   })

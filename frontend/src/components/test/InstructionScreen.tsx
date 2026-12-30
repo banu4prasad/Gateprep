@@ -28,10 +28,12 @@ export default function InstructionScreen({
 }: InstructionScreenProps): React.ReactElement {
   const fullscreenSupported = isFullscreenSupported()
   const handleBack = onBack ?? (() => navigate('/tests'))
+  const maxAttempts = test?.max_attempts ?? 6
+  const practiceReattempts = Math.max(0, maxAttempts - 1)
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-background transition-colors duration-200">
-      <Card className="w-full max-w-2xl animate-fade-in border-border">
+      <Card className="w-full max-w-3xl animate-fade-in border-border">
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div>
             <CardTitle as="h1" className="text-2xl font-bold mb-1">General Instructions</CardTitle>
@@ -58,18 +60,57 @@ export default function InstructionScreen({
           ))}
         </div>
 
-        <div className="space-y-3 text-sm mb-6 text-muted-foreground">
-          <p>The test attempts to open in fullscreen mode after you click Begin Test.</p>
-          <p>
-            Leaving fullscreen or switching tabs is monitored on a best-effort basis and may be
-            recorded for review. This browser-based integrity check is advisory and is not
-            tamper-proof proctoring.
-          </p>
-          <p>
-            On first (scored) attempts, reaching 3 recorded violations submits the test
-            automatically. Practice reattempts display warnings only.
-          </p>
-          <p>The timer starts only after the attempt is created.</p>
+        <div className="space-y-4 text-sm mb-6 text-muted-foreground">
+          <section className="space-y-1.5">
+            <h2 className="font-semibold text-foreground">Timing &amp; Scoring</h2>
+            <ul className="list-disc pl-5 space-y-1">
+              <li>The timer starts only after you click Begin Test and is enforced by the server.</li>
+              <li>
+                <strong>MCQ (single correct):</strong> may carry negative marking for wrong answers.
+              </li>
+              <li>
+                <strong>MSQ (multiple select):</strong> all correct options must be selected; no partial credit or negative marking unless shown on the question.
+              </li>
+              <li>
+                <strong>NAT (numerical answer):</strong> enter a numeric value directly; no negative marking unless shown on the question.
+              </li>
+              <li>Check the top bar of each question for its exact <code>+marks / -penalty</code> before answering.</li>
+            </ul>
+          </section>
+
+          <section className="space-y-1.5">
+            <h2 className="font-semibold text-foreground">Attempts, Saving &amp; Leaderboard</h2>
+            <ul className="list-disc pl-5 space-y-1">
+              <li>Only your <strong>first attempt</strong> counts toward the leaderboard.</li>
+              <li>
+                You can take this test up to <strong>{maxAttempts} times</strong> (1 scored attempt and {practiceReattempts} practice reattempt{practiceReattempts !== 1 ? 's' : ''}).
+              </li>
+              <li>
+                On your first (scored) attempt, answers autosave to the server so you can resume if disconnected before time expires.
+              </li>
+              <li>
+                <strong>Practice reattempts</strong> are stored in this browser only until you submit; download the result report if you want to keep a copy.
+              </li>
+              <li>An on-screen virtual calculator is available from the exam header throughout the test.</li>
+            </ul>
+          </section>
+
+          <section className="space-y-1.5">
+            <h2 className="font-semibold text-foreground">Exam Integrity &amp; Fullscreen</h2>
+            <ul className="list-disc pl-5 space-y-1">
+              <li>The test attempts to open in fullscreen mode after you click Begin Test.</li>
+              <li>
+                Leaving fullscreen or switching tabs is monitored on a best-effort basis and may be
+                recorded for review. This browser-based integrity check is advisory and is not
+                tamper-proof proctoring.
+              </li>
+              <li>
+                On first (scored) attempts, reaching 3 recorded violations submits the test
+                automatically. Practice reattempts display warnings only.
+              </li>
+            </ul>
+          </section>
+
           {!fullscreenSupported && (
             <p role="status" className={ALERT_STYLE.info}>
               Fullscreen mode is unavailable in this browser. You can still start and complete the test without fullscreen.

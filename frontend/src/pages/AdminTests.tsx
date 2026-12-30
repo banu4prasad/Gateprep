@@ -255,7 +255,7 @@ function TestTag({ test }: { test: AdminTestListItem }) {
   if (test.category === 'weekly_quiz') {
     return (
       <Badge variant="outline" className={`${BADGE_COLORS.sky} text-xs`}>
-        Weekly Quiz{test.subject ? ` · ${test.subject.split(' ')[0]}` : ''}
+        Weekly Quiz{test.subject ? ` · ${test.subject}` : ''}
       </Badge>
     )
   }
@@ -263,7 +263,7 @@ function TestTag({ test }: { test: AdminTestListItem }) {
     const parts = [
       test.series_name ? SERIES_LABELS[test.series_name] : null,
       test.test_type ? TYPE_LABELS[test.test_type] : null,
-      test.test_type === 'topic_wise' && test.subject ? test.subject.split(' ')[0] : null
+      test.test_type === 'topic_wise' && test.subject ? test.subject : null
     ].filter(Boolean)
     return <Badge variant="outline" className={`${BADGE_COLORS.purple} text-xs`}>{parts.join(' · ')}</Badge>
   }

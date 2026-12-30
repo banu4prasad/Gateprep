@@ -5,6 +5,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ROLE_STYLE, ROLE_ACTION_STYLE, USER_STATUS_STYLE } from './roleStyles'
+import { formatDateIN } from '@/utils/dateFormat'
 import type { ManagedAdminUser, AdminRole } from './roleStyles'
 import type { ReactElement } from 'react'
 
@@ -36,7 +37,7 @@ export default memo(function UserMobileCard({ user: u, updating, onChangeRole, o
             {u.is_active ? 'Active' : 'Disabled'}
           </Badge>
           <span className="text-xs text-muted-foreground">
-            Joined {new Date(u.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+            Joined {formatDateIN(u.created_at)}
           </span>
         </div>
 

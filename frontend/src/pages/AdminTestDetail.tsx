@@ -75,7 +75,7 @@ function AdminTestDetailContent({ testId }: AdminTestDetailContentProps): ReactE
 
   return (
     <Layout>
-      <div className="space-y-6 animate-fade-in max-w-3xl">
+      <div className="space-y-6 animate-fade-in max-w-5xl mx-auto">
         <div>
           <Link to="/admin/tests" className="flex items-center gap-1.5 theme-muted hover:opacity-80 text-sm mb-4 w-fit">
             <ArrowLeft size={15}/> Back to Tests

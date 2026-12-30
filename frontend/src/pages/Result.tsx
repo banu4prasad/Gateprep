@@ -276,8 +276,8 @@ export interface ResultHeaderProps {
 const ResultHeader = memo(function ResultHeader({ result, onDownload }: ResultHeaderProps) {
   return (
     <div className="flex items-center justify-between flex-wrap gap-2">
-      <Link to="/dashboard" className="flex items-center gap-1.5 text-sm hover:opacity-80 text-muted-foreground">
-        <ArrowLeft size={14} /> Dashboard
+      <Link to="/results" className="flex items-center gap-1.5 text-sm hover:opacity-80 text-muted-foreground">
+        <ArrowLeft size={14} aria-hidden="true" /> Back to Results
       </Link>
       <div className="flex items-center gap-3">
         <button onClick={onDownload}
@@ -526,10 +526,10 @@ export default function ResultPage() {
   if (loading) {
     return (
       <Layout>
-        <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
+        <div className="max-w-4xl mx-auto space-y-5 animate-fade-in">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <Link to="/dashboard" className="flex items-center gap-1.5 text-sm hover:opacity-80 text-muted-foreground">
-              <ArrowLeft size={14} /> Dashboard
+            <Link to="/results" className="flex items-center gap-1.5 text-sm hover:opacity-80 text-muted-foreground">
+              <ArrowLeft size={14} aria-hidden="true" /> Back to Results
             </Link>
           </div>
           <ResultSkeleton />
@@ -541,7 +541,7 @@ export default function ResultPage() {
 
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
+      <div className="max-w-4xl mx-auto space-y-5 animate-fade-in">
         <ResultHeader result={result} onDownload={handleDownload} />
         <AttemptBadge result={result} />
         <ScoreCard result={result} summary={summary} />

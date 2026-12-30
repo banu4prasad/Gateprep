@@ -1,10 +1,19 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
-from app.models.models import TestAttempt, TestStatus
+from app.models.models import (
+    Question,
+    Test,
+    TestAttempt,
+    TestStatus,
+    UserAnswer,
+    UserRole,
+)
+from app.api.routes.tests.attempts import _attempt_deadline, _is_attempt_expired
 from app.api.routes.tests.helpers import (
     MAX_REATTEMPTS,
     _attempt_progress,
@@ -12,7 +21,11 @@ from app.api.routes.tests.helpers import (
     _percentage,
     _submitted_attempts_query,
 )
-from app.api.routes.tests.schemas import HistoryResponse, MyAttemptResponse
+from app.api.routes.tests.schemas import (
+    HistoryResponse,
+    InProgressAttemptResponse,
+    MyAttemptResponse,
+)
 
 router = APIRouter()
 
@@ -90,4 +103,85 @@ def my_history(db: Session = Depends(get_db), current_user=Depends(get_current_u
             "fullscreen_violations": a.fullscreen_violations,
         }
         for a in first_attempts
+    ]
+
+
+@router.get("/my/in-progress", response_model=list[InProgressAttemptResponse])
+def my_in_progress_attempts(
+    db: Session = Depends(get_db), current_user=Depends(get_current_user)
+):
+    """Return active, unexpired in-progress attempts for the current user."""
+    query = (
+        db.query(TestAttempt, Test)
+        .join(Test, TestAttempt.test_id == Test.id)
+        .filter(
+            TestAttempt.user_id == current_user.id,
+            TestAttempt.status == TestStatus.in_progress,
+        )
+    )
+    if current_user.role != UserRole.admin:
+        query = query.filter(Test.is_published.is_(True))
+
+    now = datetime.now(timezone.utc)
+    rows = query.order_by(TestAttempt.started_at.desc(), TestAttempt.id.desc()).all()
+
+    active_rows: list[tuple[TestAttempt, Test, datetime]] = []
+    for attempt, test in rows:
+        if attempt.started_at is None:
+            continue
+        if _is_attempt_expired(attempt, test, now=now):
+            continue
+        active_rows.append((attempt, test, _attempt_deadline(attempt, test)))
+
+    if not active_rows:
+        return []
+
+    attempt_ids = [attempt.id for attempt, _, _ in active_rows]
+    test_ids = list({test.id for _, test, _ in active_rows})
+
+    answered_counts = {
+        attempt_id: count
+        for attempt_id, count in db.query(
+            UserAnswer.attempt_id, func.count(UserAnswer.id)
+        )
+        .filter(
+            UserAnswer.attempt_id.in_(attempt_ids),
+            UserAnswer.selected_answer.is_not(None),
+            func.trim(UserAnswer.selected_answer) != "",
+        )
+        .group_by(UserAnswer.attempt_id)
+        .all()
+    }
+    question_counts = {
+        test_id: count
+        for test_id, count in db.query(Question.test_id, func.count(Question.id))
+        .filter(Question.test_id.in_(test_ids))
+        .group_by(Question.test_id)
+        .all()
+    }
+    submitted_test_ids = {
+        row[0]
+        for row in db.query(TestAttempt.test_id)
+        .filter(
+            TestAttempt.user_id == current_user.id,
+            TestAttempt.test_id.in_(test_ids),
+            TestAttempt.status == TestStatus.submitted,
+        )
+        .distinct()
+        .all()
+    }
+
+    return [
+        {
+            "attempt_id": attempt.id,
+            "test_id": test.id,
+            "test_title": test.title,
+            "started_at": attempt.started_at,
+            "expires_at": expires_at,
+            "duration_minutes": test.duration_minutes,
+            "question_count": question_counts.get(test.id, 0),
+            "answered_count": answered_counts.get(attempt.id, 0),
+            "is_practice": test.id in submitted_test_ids,
+        }
+        for attempt, test, expires_at in active_rows
     ]

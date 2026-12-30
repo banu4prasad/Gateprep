@@ -35,6 +35,7 @@ const testDetail: TestDetail = {
   series_id: null,
   created_at: '2026-01-01T00:00:00Z',
   test_type: null,
+  max_attempts: 6,
 }
 
 const invalidTestIds: Array<[string, TestLoaderParams['testId']]> = [

@@ -177,6 +177,8 @@ export type SubmitResult = SubmittedAttempt | PracticeResult
 
 export type HistoryItem = components['schemas']['HistoryResponse']
 
+export type InProgressAttempt = components['schemas']['InProgressAttemptResponse']
+
 export type MyAttempt = components['schemas']['MyAttemptResponse']
 
 export type LeaderboardEntry = components['schemas']['LeaderboardEntryResponse']

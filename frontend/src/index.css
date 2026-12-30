@@ -51,12 +51,12 @@
   --animate-pulse-slow: pulse 3s ease-in-out infinite;
 
   @keyframes fadeIn {
-    from { opacity: 0; }
+    from { opacity: 0.92; }
     to { opacity: 1; }
   }
 
   @keyframes slideUp {
-    from { opacity: 0; transform: translateY(16px); }
+    from { opacity: 0.92; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }
   }
 }
@@ -457,13 +457,13 @@
   }
 
   /* Animations */
-  .animate-fade-in { animation: fadeIn 0.3s ease forwards; }
-  .animate-slide-up { animation: slideUp 0.3s ease forwards; }
+  .animate-fade-in { animation: fadeIn 0.16s ease-out forwards; }
+  .animate-slide-up { animation: slideUp 0.18s ease-out forwards; }
 }
 
 /* ── Keyframes ─────────────────────────────────────────────────── */
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes slideUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeIn { from { opacity: 0.92; } to { opacity: 1; } }
+@keyframes slideUp { from { opacity: 0.92; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes timerPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
 @keyframes slideInRight { from { transform: translateX(100%); } to { transform: translateX(0); } }
 .timer-critical { animation: timerPulse 1s ease-in-out infinite; }

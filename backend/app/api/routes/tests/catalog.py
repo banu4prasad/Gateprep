@@ -9,6 +9,7 @@ from app.core.cache_utils import (
     CATALOG_CACHE_SECONDS,
     catalog_cache_key_builder,
 )
+from app.api.routes.tests.helpers import MAX_REATTEMPTS
 from app.core.database import get_db
 from app.models.models import Question, Test
 
@@ -69,4 +70,5 @@ def get_test(test_id: int, db: Session = Depends(get_db), _=Depends(require_aspi
         "series_id": test.series_id,
         "created_at": test.created_at,
         "test_type": test.test_type,
+        "max_attempts": MAX_REATTEMPTS + 1,
     }

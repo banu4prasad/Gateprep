@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { SWRConfig } from 'swr'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
 import { ProtectedRoute, GuestRoute, HomeRedirect } from './components/shared/ProtectedRoute'
 import { preloadKatex } from './components/shared/katexLoader'
+import { getRouteTitle, useDocumentTitle } from './hooks/useDocumentTitle'
 import Spinner from './components/shared/Spinner'
 import Dashboard from './pages/Dashboard'
 const LoginPage      = lazy(() => import('./pages/Login'))
@@ -60,11 +61,18 @@ function KatexPreloader(): null {
   return null
 }
 
+function RouteTitleManager(): null {
+  const { pathname } = useLocation()
+  useDocumentTitle(getRouteTitle(pathname))
+  return null
+}
+
 export default function App() {
   return (
     <SWRConfig value={SWR_DEFAULTS}>
     <ThemeProvider>
       <AuthProvider>
+        <RouteTitleManager />
         <KatexPreloader />
         <Suspense fallback={
           <div className="min-h-screen" style={{ background: 'var(--bg)' }}>
