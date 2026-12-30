@@ -144,8 +144,13 @@ export default function TestHeader({
         )}
 
         {totalViolations > 0 && (
-          <span className="text-xs font-medium text-destructive hidden sm:block">
-            {totalViolations}/3 Violations
+          <span
+            role="status"
+            aria-live="polite"
+            className="text-xs font-medium text-destructive inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <AlertCircle size={12} aria-hidden="true" className="sm:hidden" />
+            {totalViolations}/3<span className="sr-only sm:not-sr-only"> Violations</span>
           </span>
         )}
 

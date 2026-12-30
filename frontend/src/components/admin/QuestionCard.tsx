@@ -4,6 +4,7 @@ import ImageSlot from './ImageSlot'
 import QuestionEditForm from './QuestionEditForm'
 import MathText from '../shared/MathText'
 import { OPTION_LETTERS } from './questionUtils'
+import { QUESTION_TYPE_BADGE } from '@/utils/badgeStyles'
 import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import type { KeyboardEvent, ReactElement } from 'react'
@@ -11,9 +12,9 @@ import type { AdminQuestion, QuestionType } from './questionUtils'
 import type { QuestionIn } from '@/types/api'
 
 const typeColor = {
-  mcq: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20',
-  msq: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
-  nat: 'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20',
+  mcq: QUESTION_TYPE_BADGE.mcq,
+  msq: QUESTION_TYPE_BADGE.msq,
+  nat: QUESTION_TYPE_BADGE.nat,
 } satisfies Record<QuestionType, string>
 
 const QuestionCard = memo(function QuestionCard({

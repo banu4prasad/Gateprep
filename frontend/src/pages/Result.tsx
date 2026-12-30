@@ -13,7 +13,7 @@ import { useResultData } from '../hooks/useResultData'
 import { Card, CardContent } from '../components/ui/card'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { BADGE_COLORS } from '../utils/badgeStyles'
+import { BADGE_COLORS, QUESTION_TYPE_BADGE } from '../utils/badgeStyles'
 import type { MyAttempt, PersistedResult, PersistedResultAnswer } from '../types/api'
 
 export interface ScoreRingProps {
@@ -177,15 +177,8 @@ function marksBadgeClass(marksAwarded: number) {
   return 'text-muted-foreground'
 }
 
-const QUESTION_TYPE_CLASS: Record<string, string> = {
-  mcq: 'bg-sky-500/10 text-sky-600 border-sky-500/20 dark:text-sky-400',
-  msq: 'bg-amber-500/10 text-amber-600 border-amber-500/20 dark:text-amber-400',
-  nat: 'bg-green-500/10 text-green-600 border-green-500/20 dark:text-green-400',
-  default: 'bg-muted text-muted-foreground border-border',
-}
-
 function questionTypeClass(questionType: string) {
-  return QUESTION_TYPE_CLASS[questionType] ?? QUESTION_TYPE_CLASS.default
+  return QUESTION_TYPE_BADGE[questionType] ?? QUESTION_TYPE_BADGE.default
 }
 
 export interface QuestionReviewProps {
@@ -201,25 +194,32 @@ const QuestionReview = memo(function QuestionReview({ qa, idx, isBookmarked, onT
 
   return (
     <Card className="overflow-hidden mb-2" style={cardStyle}>
-      <div className="flex items-start gap-3 p-3 cursor-pointer focus-visible:ring-2 focus-visible:ring-ring rounded outline-none" role="button" tabIndex={0} aria-expanded={open} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(o => !o); } }} onClick={() => setOpen(o => !o)}>
-        <span className="text-xs font-mono mt-0.5 w-5 flex-shrink-0 text-muted-foreground">Q{idx + 1}</span>
-        <AnswerStatusIcon qa={qa} />
-        <Badge variant="outline" className={`mt-0.5 h-5 shrink-0 px-2 text-[10px] tracking-wide ${questionTypeClass(qa.question_type)}`}>
-          {qa.question_type?.toUpperCase() || 'UNKNOWN'}
-        </Badge>
-        <div className="text-sm flex-1 min-w-0 text-card-foreground">
-          <div className="break-words"><MathText>{qa.question_text}</MathText></div>
-        </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <span className={clsx('text-xs font-mono font-semibold', marksBadgeClass(qa.marks_awarded))}>
-            {qa.marks_awarded > 0 ? '+' : ''}{qa.marks_awarded}
+      <div className="flex items-start gap-2 p-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(o => !o)}
+          className="flex flex-1 min-w-0 items-start gap-3 text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="text-xs font-mono mt-0.5 w-5 flex-shrink-0 text-muted-foreground">Q{idx + 1}</span>
+          <AnswerStatusIcon qa={qa} />
+          <Badge variant="outline" className={`mt-0.5 h-5 shrink-0 px-2 text-[10px] tracking-wide ${questionTypeClass(qa.question_type)}`}>
+            {qa.question_type?.toUpperCase() || 'UNKNOWN'}
+          </Badge>
+          <span className="text-sm flex-1 min-w-0 text-card-foreground break-words">
+            <MathText>{qa.question_text}</MathText>
           </span>
-          <span className="text-xs flex items-center gap-1 text-muted-foreground">
-            <Clock size={10} /> {qa.time_spent_seconds}s
+          <span className="flex items-center gap-2 flex-shrink-0">
+            <span className={clsx('text-xs font-mono font-semibold', marksBadgeClass(qa.marks_awarded))}>
+              {qa.marks_awarded > 0 ? '+' : ''}{qa.marks_awarded}
+            </span>
+            <span className="text-xs flex items-center gap-1 text-muted-foreground">
+              <Clock size={10} aria-hidden="true" /> {qa.time_spent_seconds}s
+            </span>
+            {open ? <ChevronUp size={13} className="text-muted-foreground" aria-hidden="true" /> : <ChevronDown size={13} className="text-muted-foreground" aria-hidden="true" />}
           </span>
-          <BookmarkToggle isBookmarked={isBookmarked} onToggle={() => onToggleBookmark(qa.question_id)} />
-          {open ? <ChevronUp size={13} className="text-muted-foreground" /> : <ChevronDown size={13} className="text-muted-foreground" />}
-        </div>
+        </button>
+        <BookmarkToggle isBookmarked={isBookmarked} onToggle={() => onToggleBookmark(qa.question_id)} />
       </div>
 
       {open && (
@@ -317,9 +317,9 @@ const ScoreCard = memo(function ScoreCard({ result, summary }: ScoreCardProps) {
   return (
     <Card>
       <CardContent className="p-5">
-        <h2 className="font-bold text-lg mb-4 text-card-foreground">
-          <Trophy size={16} className="inline text-warning-text mr-2" />{result.test_title}
-        </h2>
+        <h1 className="font-bold text-lg mb-4 text-card-foreground">
+          <Trophy size={16} className="inline text-warning-text mr-2" aria-hidden="true" />{result.test_title}
+        </h1>
         <div className="flex flex-col sm:flex-row items-center gap-5">
           <ScoreRing pct={pct} />
           <div className="flex-1 w-full">

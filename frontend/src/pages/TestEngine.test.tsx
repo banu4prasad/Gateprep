@@ -208,7 +208,7 @@ describe('TestEngine page flow', () => {
     fireEvent.click(screen.getAllByRole('radio')[0])
     await waitFor(() => expect(screen.getAllByRole('radio')[0]).toHaveAttribute('aria-checked', 'true'))
     fireEvent.click(screen.getAllByRole('button', { name: /^Q2\/2$/ })[0])
-    fireEvent.click(screen.getAllByRole('button', { name: /^1$/ })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: /^Question 1,/ })[0])
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Question Palette' })).not.toBeInTheDocument())
     fireEvent.click(screen.getAllByRole('button', { name: /Submit Test|Submit/ })[0])
     fireEvent.click(screen.getByRole('button', { name: /^Submit$/ }))
@@ -440,7 +440,7 @@ describe('TestEngine page flow', () => {
     expect(screen.getByText('Not Visited (1)')).toBeInTheDocument()
     expect(screen.getByText('Marked (0)')).toBeInTheDocument()
 
-    const q1Button = screen.getByRole('button', { name: /^1$/ })
+    const q1Button = screen.getByRole('button', { name: /^Question 1,/ })
     expect(q1Button).toHaveClass('q-dot-not-answered', 'q-dot-active')
     expect(q1Button).not.toHaveClass('q-dot-answered')
 
@@ -481,7 +481,7 @@ describe('TestEngine page flow', () => {
     scrollContainer.scrollTop = 240
     expect(scrollContainer.scrollTop).toBe(240)
 
-    fireEvent.click(screen.getByRole('button', { name: /^3$/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Question 3,/ }))
     await waitFor(() => expect(screen.getByText('Question No. 3')).toBeInTheDocument())
     expect(scrollContainer.scrollTop).toBe(0)
 
@@ -491,7 +491,7 @@ describe('TestEngine page flow', () => {
     expect(savedConfirmation.parentElement).toHaveClass('pb-6')
 
     scrollContainer.scrollTop = 180
-    fireEvent.click(screen.getByRole('button', { name: /^1$/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Question 1,/ }))
     await waitFor(() => expect(screen.getByText('Question No. 1')).toBeInTheDocument())
     expect(scrollContainer.scrollTop).toBe(0)
   })

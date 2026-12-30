@@ -88,7 +88,7 @@ describe('TestHeader component', () => {
 
     rerender(<TestHeader {...defaultProps} attemptNumber="Preview" maxAttempts="Preview" totalViolations={2} />)
     expect(screen.getByText('Attempt Preview/Preview')).toBeInTheDocument()
-    expect(screen.getByText('2/3 Violations')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('2/3 Violations')
   })
 
   it('handles submit button clicks and shows spinner when submitting', () => {

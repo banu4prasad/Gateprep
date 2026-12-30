@@ -194,6 +194,61 @@ const componentChecks = [
   ['calculator backspace', 'white', 'amber-800'],
 ]
 
+function compositeHex(foregroundHex, backgroundHex, alpha) {
+  const fg = hexToRgb(foregroundHex).map(c => Math.round(c * 255))
+  const bg = hexToRgb(backgroundHex).map(c => Math.round(c * 255))
+  const blended = fg.map((channel, index) => Math.round(channel * alpha + bg[index] * (1 - alpha)))
+  return `#${blended.map(c => c.toString(16).padStart(2, '0')).join('')}`
+}
+
+// Verify tinted semantic badges/roles/alerts and podium medal tokens against composited card surfaces.
+const badgeTints = [
+  ['badge green', 'success-text', '#22c55e', 0.1],
+  ['badge red', 'danger-text', '#ef4444', 0.1],
+  ['badge amber', 'warning-text', '#f59e0b', 0.1],
+  ['badge sky', 'info-text', '#0ea5e9', 0.1],
+  ['badge purple', 'marked-text', '#a855f7', 0.1],
+]
+
+for (const [themeName, themeVars] of Object.entries(themes)) {
+  for (const [label, fgToken, tintHex, alpha] of badgeTints) {
+    const compositedCard = compositeHex(tintHex, themeVars['bg-card'], alpha)
+    addCheck(`${label} on tinted bg-card`, themeName, themeVars[fgToken], compositedCard)
+  }
+  const bronzeTint = compositeHex('#b45309', themeVars['bg-card'], themeName === 'dark' ? 0.15 : 0.1)
+  addCheck(
+    'leaderboard bronze medal on tinted bg-card',
+    themeName,
+    themeName === 'dark' ? palette['amber-400'] : palette['amber-800'],
+    bronzeTint,
+  )
+}
+
+const forbiddenLowContrastPattern = /\btext-(sky|amber|green|red|purple)-600\b/
+const auditedStyleFiles = [
+  path.join(rootDir, 'src/utils/badgeStyles.ts'),
+  path.join(rootDir, 'src/components/admin/roleStyles.ts'),
+  path.join(rootDir, 'src/components/admin/QuestionCard.tsx'),
+  path.join(rootDir, 'src/components/admin/ResetLinkDialog.tsx'),
+  path.join(rootDir, 'src/pages/Result.tsx'),
+  path.join(rootDir, 'src/pages/Bookmarks.tsx'),
+  path.join(rootDir, 'src/pages/Leaderboard.tsx'),
+]
+const lowContrastViolations = auditedStyleFiles
+  .map(filePath => {
+    const match = read(filePath).match(forbiddenLowContrastPattern)
+    return match ? `${path.relative(rootDir, filePath)}: ${match[0]}` : null
+  })
+  .filter(Boolean)
+
+if (lowContrastViolations.length > 0) {
+  console.error('Low-contrast Tailwind utility class(es) detected:')
+  for (const violation of lowContrastViolations) {
+    console.error(`- ${violation}`)
+  }
+  process.exit(1)
+}
+
 for (const [label, foregroundKey, backgroundKey] of componentChecks) {
   const foreground = palette[foregroundKey] ?? foregroundKey
   const background = palette[backgroundKey] ?? backgroundKey

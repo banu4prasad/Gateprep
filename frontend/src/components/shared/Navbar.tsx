@@ -115,14 +115,14 @@ export default function Navbar(): React.ReactElement | null {
               <span>{isOnAdminRoute ? 'Student' : 'Admin'}</span>
             </Link>
           )}
-          <ThemeToggle className="sm:p-1.5" />
+          <ThemeToggle className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center sm:p-1.5" />
           <Link
             to="/settings"
             title="Account settings"
             aria-label="Account settings"
             aria-current={location.pathname === '/settings' ? 'page' : undefined}
             className={clsx(
-              'p-2 sm:p-1.5 rounded-md transition-colors',
+              'min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-2 sm:p-1.5 rounded-md transition-colors',
               location.pathname === '/settings'
                 ? 'bg-primary/10 text-primary'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted',
@@ -144,7 +144,7 @@ export default function Navbar(): React.ReactElement | null {
           <button onClick={logout}
             title="Log out"
             aria-label="Log out"
-            className="p-2 sm:p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
+            className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-2 sm:p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
             <LogOut size={14} aria-hidden="true" />
           </button>
         </div>
@@ -159,14 +159,14 @@ export default function Navbar(): React.ReactElement | null {
               to={to}
               aria-current={isActive(to) ? 'page' : undefined}
               className={clsx(
-                'flex flex-col items-center justify-center gap-1 py-2 px-3 min-w-[64px] rounded-2xl transition-all duration-200',
+                'flex flex-col items-center justify-center gap-1 py-2 px-3 min-h-[44px] min-w-[64px] rounded-2xl transition-all duration-200',
                 isActive(to)
                   ? 'bg-primary/15 text-primary scale-105'
                   : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
               )}
             >
-              <Icon size={22} strokeWidth={isActive(to) ? 2.5 : 1.8} />
-              <span className="text-[10px] font-medium leading-none">{label}</span>
+              <Icon size={20} strokeWidth={isActive(to) ? 2.5 : 1.8} aria-hidden="true" />
+              <span className="text-[11px] font-medium leading-none">{label}</span>
             </Link>
           ))}
         </nav>

@@ -117,8 +117,7 @@ function CreateTestModal({ onClose, onCreated }: CreateTestModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
-         style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)' }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto modal-backdrop-blur">
       <Card
         ref={modalRef}
         role="dialog"
@@ -128,8 +127,8 @@ function CreateTestModal({ onClose, onCreated }: CreateTestModalProps) {
       >
         <CardContent className="p-6">
           <div className="flex items-center justify-between mb-5">
-            <h3 id="create-test-title" className="text-lg font-bold" style={{ color: 'var(--text)' }}>Create New Test</h3>
-            <button type="button" onClick={onClose} aria-label="Close" style={{ color: 'var(--text-muted)' }}><X size={18} /></button>
+            <h3 id="create-test-title" className="text-lg font-bold text-foreground">Create New Test</h3>
+            <button type="button" onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X size={18} aria-hidden="true" /></button>
           </div>
 
           <form onSubmit={submit} className="flex flex-col gap-4">
@@ -151,7 +150,7 @@ function CreateTestModal({ onClose, onCreated }: CreateTestModalProps) {
             </div>
 
             {/* Category */}
-            <div className="border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+            <div className="border-t border-border pt-4">
               <label className="label">Category *</label>
               <div className="grid grid-cols-2 gap-2">
                 {[['weekly_quiz','Weekly Quiz'], ['test_series','Test Series']].map(([v, l]) => (
@@ -303,18 +302,18 @@ export default function AdminTests() {
       <div className="flex flex-col gap-6 animate-fade-in">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold" style={{ color: 'var(--text)' }}>Tests</h1>
+            <h1 className="text-2xl font-bold text-foreground">Tests</h1>
             {!loading && !error && (
-              <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>{tests.length} total</p>
+              <p className="text-sm mt-0.5 text-muted-foreground">{tests.length} total</p>
             )}
           </div>
           <Button onClick={() => setShowCreate(true)} className="flex items-center gap-2">
-            <Plus size={15} /> New Test
+            <Plus size={15} aria-hidden="true" /> New Test
           </Button>
         </div>
 
         {!error && (
-          <div className="flex gap-1 p-1 rounded-lg w-fit overflow-x-auto" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+          <div className="flex gap-1 p-1 rounded-lg w-fit overflow-x-auto admin-filter-tabs">
             {[['all','All'], ['weekly_quiz','Weekly Quiz'], ['test_series','Test Series']].map(([v, l]) => (
               <button key={v} onClick={() => setFilter(v)}
                 className={`px-4 py-1.5 rounded text-sm font-medium transition-colors ${
@@ -342,9 +341,9 @@ export default function AdminTests() {
         ) : filtered.length === 0 ? (
           <Card>
             <CardContent className="p-12 text-center">
-              <p style={{ color: 'var(--text-muted)' }}>No tests yet. Create your first test.</p>
+              <p className="text-muted-foreground">No tests yet. Create your first test.</p>
               <Button onClick={() => setShowCreate(true)} className="mt-4 inline-flex items-center gap-2">
-                <Plus size={15} /> Create Test
+                <Plus size={15} aria-hidden="true" /> Create Test
               </Button>
             </CardContent>
           </Card>
@@ -354,7 +353,7 @@ export default function AdminTests() {
               <Card key={t.id}>
                 <CardContent className="p-3 flex flex-col gap-2">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-semibold text-sm leading-snug line-clamp-2" style={{ color: 'var(--text)' }}>
+                    <h3 className="font-semibold text-sm leading-snug line-clamp-2 text-foreground">
                       {t.title}
                     </h3>
                     <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -374,16 +373,15 @@ export default function AdminTests() {
 
                   <TestTag test={t} />
 
-                  <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-muted)' }}>
-                    <span className="flex items-center gap-1"><Clock size={11} />{t.duration_minutes}m</span>
+                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1"><Clock size={11} aria-hidden="true" />{t.duration_minutes}m</span>
                     <span>{t.total_marks} marks</span>
                   </div>
 
-                  <div className="flex gap-1.5 pt-1.5 border-t" style={{ borderColor: 'var(--border)' }}>
+                  <div className="flex gap-1.5 pt-1.5 border-t border-border">
                     <Button variant="ghost" size="sm" onClick={() => navigate(`/admin/tests/${t.id}`)}
-                      className="flex-1 flex items-center justify-center gap-1 text-xs"
-                      style={{ background: 'var(--bg-panel)', color: 'var(--text)' }}>
-                      <Eye size={12} /> Manage
+                      className="flex-1 flex items-center justify-center gap-1 text-xs admin-panel-btn">
+                      <Eye size={12} aria-hidden="true" /> Manage
                     </Button>
                     <Button variant="ghost" size="icon"
                       onClick={() => setTestToDelete(t.id)} disabled={deleting[t.id]}

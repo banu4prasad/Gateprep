@@ -25,18 +25,18 @@ interface MedalColor {
 const MEDAL_COLORS: Partial<Record<number, MedalColor>> = {
   1: {
     bg: 'bg-amber-500/10 border-amber-500/30 dark:bg-amber-500/15 dark:border-amber-500/40',
-    text: 'text-amber-600 dark:text-amber-400',
-    icon: <Crown size={18} className="text-amber-500" />,
+    text: 'text-warning-text',
+    icon: <Crown size={18} className="text-warning-text" aria-hidden="true" />,
   },
   2: {
     bg: 'bg-slate-500/10 border-slate-400/30 dark:bg-slate-400/10 dark:border-slate-400/30',
-    text: 'text-slate-600 dark:text-slate-300',
-    icon: <Medal size={18} className="text-slate-400" />,
+    text: 'text-slate-700 dark:text-slate-300',
+    icon: <Medal size={18} className="text-slate-600 dark:text-slate-300" aria-hidden="true" />,
   },
   3: {
     bg: 'bg-amber-700/10 border-amber-700/30 dark:bg-amber-700/15 dark:border-amber-700/40',
-    text: 'text-amber-700 dark:text-amber-500',
-    icon: <Medal size={18} className="text-amber-700 dark:text-amber-500" />,
+    text: 'text-amber-800 dark:text-amber-400',
+    icon: <Medal size={18} className="text-amber-800 dark:text-amber-400" aria-hidden="true" />,
   },
 }
 

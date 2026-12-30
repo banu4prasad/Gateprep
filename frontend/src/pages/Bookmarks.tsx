@@ -17,19 +17,13 @@ import Spinner from '../components/shared/Spinner'
 import ErrorState from '../components/shared/ErrorState'
 import MathText from '../components/shared/MathText'
 import OptionImage from '../components/test/OptionImage'
+import { QUESTION_TYPE_BADGE } from '../utils/badgeStyles'
 import clsx from 'clsx'
 
 // --- Helpers (pure, no complexity cost) ---
 
-const QUESTION_TYPE_CLASS: Record<string, string> = {
-  mcq: 'bg-sky-500/10 text-sky-600 border-sky-500/20 dark:text-sky-400',
-  msq: 'bg-amber-500/10 text-amber-600 border-amber-500/20 dark:text-amber-400',
-  nat: 'bg-green-500/10 text-green-600 border-green-500/20 dark:text-green-400',
-  default: 'bg-muted text-muted-foreground border-border',
-}
-
 function typeClass(questionType: string): string {
-  return QUESTION_TYPE_CLASS[questionType] ?? QUESTION_TYPE_CLASS.default
+  return QUESTION_TYPE_BADGE[questionType] ?? QUESTION_TYPE_BADGE.default
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D']
