@@ -76,7 +76,9 @@ describe('ResetPasswordPage fragment token handling', () => {
       </MemoryRouter>,
     )
 
-    expect(screen.getByText('This reset link is invalid.')).toBeTruthy()
+    expect(
+      screen.getByText('This reset link is invalid or has expired. Ask an administrator for a new link.')
+    ).toBeTruthy()
     expect(screen.queryByLabelText('New password')).toBeNull()
   })
 })

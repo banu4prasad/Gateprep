@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { render, screen, cleanup, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { AuthProvider, useAuth } from './AuthContext'
+import { AuthProvider, SESSION_HINT_KEY, useAuth } from './AuthContext'
 
 // ── Mocks ────────────────────────────────────────────────────────
 const mockNavigate = vi.fn()
@@ -37,12 +37,14 @@ function AuthConsumer() {
   )
 }
 
-function renderWithRouter(ui: ReactElement) {
-  return render(<MemoryRouter>{ui}</MemoryRouter>)
+function renderWithRouter(ui: ReactElement, initialEntries: string[] = ['/']) {
+  return render(<MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>)
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
+  localStorage.setItem(SESSION_HINT_KEY, '1')
 })
 
 afterEach(() => {
@@ -84,6 +86,31 @@ describe('AuthProvider', () => {
     })
 
     expect(screen.getByTestId('user').textContent).toBe('null')
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull()
+  })
+
+  it('skips /auth/me on anonymous public routes when no session hint is set', () => {
+    localStorage.removeItem(SESSION_HINT_KEY)
+
+    renderWithRouter(<AuthProvider><AuthConsumer /></AuthProvider>, ['/login'])
+
+    expect(screen.getByTestId('loading').textContent).toBe('false')
+    expect(screen.getByTestId('user').textContent).toBe('null')
+    expect(mockGet).not.toHaveBeenCalled()
+  })
+
+  it('always verifies /auth/me on protected routes and /pending even without a session hint', async () => {
+    localStorage.removeItem(SESSION_HINT_KEY)
+    mockGet.mockResolvedValueOnce({ data: { id: 7, email: 'p@b.com', role: 'user', full_name: 'Pending' } })
+
+    renderWithRouter(<AuthProvider><AuthConsumer /></AuthProvider>, ['/pending'])
+
+    expect(screen.getByTestId('loading').textContent).toBe('true')
+    await waitFor(() => {
+      expect(screen.getByTestId('loading').textContent).toBe('false')
+    })
+    expect(mockGet).toHaveBeenCalledWith('/auth/me')
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('1')
   })
 
   it('logout: clears user, stops refresh, and navigates to /login', async () => {
@@ -104,6 +131,7 @@ describe('AuthProvider', () => {
     const { stopTokenRefresh } = await import('../api/client')
     expect(stopTokenRefresh).toHaveBeenCalled()
     expect(screen.getByTestId('user').textContent).toBe('null')
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull()
     expect(mockNavigate).toHaveBeenCalledWith('/login', { replace: true })
   })
 
@@ -143,6 +171,7 @@ describe('AuthProvider', () => {
 
     expect(screen.getByTestId('user').textContent).toContain('"email":"new@test.com"')
     expect(screen.getByTestId('session-expired').textContent).toBe('false')
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('1')
 
     const { startTokenRefresh } = await import('../api/client')
     expect(startTokenRefresh).toHaveBeenCalled()
@@ -165,6 +194,7 @@ describe('AuthProvider', () => {
     })
 
     expect(screen.getByTestId('session-expired').textContent).toBe('true')
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull()
     expect(screen.getByText('Session expired')).toBeTruthy()
     expect(screen.getByText('Sign in')).toBeTruthy()
   })

@@ -11,6 +11,8 @@ import type {
   LogoutResponse,
   MeResponse,
   ResetPasswordResponse,
+  ChangePasswordRequest,
+  ChangePasswordResponse,
   BookmarkResponse,
   HistoryItem,
   LeaderboardResponse,
@@ -55,6 +57,7 @@ export const authAPI = {
   register: (data: RegisterRequest): Promise<ApiResponse<AuthUserResponse>> => api.post('/auth/register', data),
   login:    (data: LoginRequest): Promise<ApiResponse<AuthUserResponse>> => api.post('/auth/login', data),
   resetPassword: (data: ResetPasswordRequest): Promise<ApiResponse<ResetPasswordResponse>> => api.post('/auth/reset-password', data),
+  changePassword: (data: ChangePasswordRequest): Promise<ApiResponse<ChangePasswordResponse>> => api.post('/auth/change-password', data),
   logout:   (): Promise<ApiResponse<LogoutResponse>>     => api.post('/auth/logout'),
   me:       (): Promise<ApiResponse<MeResponse>>     => api.get('/auth/me'),
 }

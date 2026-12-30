@@ -99,6 +99,15 @@ class ResetPasswordResponse(BaseModel):
     message: str
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: BcryptPassword
+    new_password: BcryptPassword
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -447,6 +456,19 @@ def _lookup_valid_reset_token(db: Session, token: str) -> PasswordResetToken:
     return reset_token
 
 
+def _consume_user_reset_tokens(
+    db: Session, user_id: int, now: datetime, *, exclude_id: Optional[int] = None
+) -> None:
+    """Mark unused password-reset tokens for a user as consumed in the current tx."""
+    query = db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user_id,
+        PasswordResetToken.used_at.is_(None),
+    )
+    if exclude_id is not None:
+        query = query.filter(PasswordResetToken.id != exclude_id)
+    query.update({PasswordResetToken.used_at: now}, synchronize_session=False)
+
+
 def _apply_password_reset(
     db: Session, user: User, reset_token: PasswordResetToken, new_password: str
 ) -> None:
@@ -455,15 +477,7 @@ def _apply_password_reset(
     user.hashed_password = hash_password(new_password)
     clear_user_session(user)
     reset_token.used_at = now
-    (
-        db.query(PasswordResetToken)
-        .filter(
-            PasswordResetToken.user_id == user.id,
-            PasswordResetToken.used_at.is_(None),
-            PasswordResetToken.id != reset_token.id,
-        )
-        .update({PasswordResetToken.used_at: now}, synchronize_session=False)
-    )
+    _consume_user_reset_tokens(db, user.id, now, exclude_id=reset_token.id)
     db.commit()
 
 
@@ -488,6 +502,57 @@ def reset_password(
     login_account_throttle.reset(user.email)
 
     return {"message": "Password reset successful. Please sign in."}
+
+
+# ── Change Password ───────────────────────────────────────────────
+
+
+@router.post("/change-password", response_model=ChangePasswordResponse)
+@limiter.limit("5/minute")
+def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Change the signed-in user's password and rotate their active session."""
+    user = (
+        db.query(User)
+        .filter(User.id == current_user.id, User.is_active.is_(True))
+        .with_for_update()
+        .first()
+    )
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    if not user.hashed_password:
+        raise HTTPException(
+            status_code=400,
+            detail="Password change is not available for this account.",
+        )
+
+    if not verify_password(payload.current_password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be different from your current password",
+        )
+
+    try:
+        validate_password_strength(payload.new_password, email=user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    now = _utcnow()
+    user.hashed_password = hash_password(payload.new_password)
+    _consume_user_reset_tokens(db, user.id, now)
+    token = create_token_for_user(user, db, request)
+    login_account_throttle.reset(user.email)
+    _set_auth_cookie(response, token)
+    return {"message": "Password updated successfully."}
 
 
 # ── Me ────────────────────────────────────────────────────────────

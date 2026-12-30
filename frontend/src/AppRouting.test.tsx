@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import App from './App'
+import { SESSION_HINT_KEY } from './context/AuthContext'
 import * as katexLoader from './components/shared/katexLoader'
 import { GuestRoute, ProtectedRoute } from './components/shared/ProtectedRoute'
 import { useAuth } from './context/AuthContext'
@@ -142,6 +143,7 @@ describe('App routing, auth guard loading, and 404 handling', () => {
   })
 
   it('redirects / directly to /dashboard for aspirant with at most one hop and no /login hop', async () => {
+    localStorage.setItem(SESSION_HINT_KEY, '1')
     mockApiGet.mockImplementation((url: string) => {
       if (url === '/auth/me') {
         return Promise.resolve({
@@ -168,7 +170,25 @@ describe('App routing, auth guard loading, and 404 handling', () => {
     expect(historyLog).not.toContain('/login')
   })
 
-  it('redirects / directly to /login once when signed out after waiting for session loading', async () => {
+  it('redirects / directly to /login without calling /auth/me when no session hint exists', async () => {
+    const historyLog: string[] = []
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <LocationRecorder historyLog={historyLog} />
+        <App />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+      expect(historyLog[historyLog.length - 1]).toBe('/login')
+    })
+    expect(mockApiGet).not.toHaveBeenCalled()
+    expect(historyLog).toEqual(['/', '/login'])
+  })
+
+  it('redirects / directly to /login once after waiting for /auth/me when a stale session hint exists', async () => {
+    localStorage.setItem(SESSION_HINT_KEY, '1')
     const deferred = makeDeferred<{ data: unknown }>()
     mockApiGet.mockImplementation((url: string) => {
       if (url === '/auth/me') return deferred.promise
@@ -192,6 +212,7 @@ describe('App routing, auth guard loading, and 404 handling', () => {
       expect(historyLog[historyLog.length - 1]).toBe('/login')
     })
     expect(historyLog).toEqual(['/', '/login'])
+    expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull()
   })
 
   it('waits for session loading in ProtectedRoute and GuestRoute before redirecting', async () => {

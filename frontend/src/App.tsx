@@ -12,6 +12,7 @@ const RegisterPage   = lazy(() => import('./pages/Register'))
 const ForgotPassword   = lazy(() => import('./pages/ForgotPassword'))
 const ResetPassword    = lazy(() => import('./pages/ResetPassword'))
 const PendingPage      = lazy(() => import('./pages/Pending'))
+const SettingsPage     = lazy(() => import('./pages/Settings'))
 const NotFoundPage     = lazy(() => import('./pages/NotFound'))
 
 
@@ -82,6 +83,7 @@ export default function App() {
             <Route path="/forgot-password" element={<GuestRoute><ForgotPassword /></GuestRoute>} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/pending"  element={<ProtectedRoute><PendingPage /></ProtectedRoute>} />
+            <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
 
             {/* Admin */}
             <Route path="/admin"                   element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
