@@ -21,15 +21,15 @@ test.describe('Core Test Execution Flow', () => {
     await dashboardPage.goto();
     
     // Start the first available test
-    const testCards = page.getByTestId('test-card').filter({ hasText: 'Start Test' });
+    const testCards = page.getByTestId('test-card').filter({ hasText: 'View Instructions' });
     
     // If no tests are available to start, skip or fail the test. 
     // We expect the seeding/database to have at least one test.
     const count = await testCards.count();
     test.skip(count === 0, 'No tests available to start');
     
-    // Click the first "Start Test" button
-    await testCards.first().getByRole('link', { name: 'Start Test' }).click();
+    // Click the first "View Instructions" button
+    await testCards.first().getByRole('link', { name: 'View Instructions' }).click();
 
     // Now we are in the instructions page
     await expect(page).toHaveURL(/\/tests\/.+/);

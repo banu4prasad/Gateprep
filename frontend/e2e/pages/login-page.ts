@@ -22,8 +22,7 @@ export class LoginPage {
   }
 
   async expectError(message: string) {
-    // The error is currently shown using react-hot-toast. 
-    // We can locate the toast notification by its text.
-    await expect(this.page.getByText(message)).toBeVisible();
+    // Target the persistent inline form alert rather than the transient toast copy.
+    await expect(this.page.getByRole('alert').filter({ hasText: message })).toBeVisible();
   }
 }
