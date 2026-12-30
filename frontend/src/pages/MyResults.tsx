@@ -5,7 +5,7 @@ import useSWR from 'swr'
 import { fetcher } from '../api/api'
 import type { HistoryItem, TestCatalogItem } from '../types/api'
 import { ClipboardList, ArrowRight } from 'lucide-react'
-import Spinner from '../components/shared/Spinner'
+import { formatDateIN } from '../utils/dateFormat'
 import { ResultCardSkeleton } from '../components/shared/Skeletons'
 import ErrorState from '../components/shared/ErrorState'
 import { Card, CardContent } from '@/components/ui/card'
@@ -36,7 +36,7 @@ export default function MyResults() {
   if (loading) {
     return (
       <Layout>
-        <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+        <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
           <div>
             <h1 className="text-2xl font-bold text-foreground transition-colors duration-200">My Results</h1>
             <div className="h-4 w-24 bg-muted rounded animate-pulse mt-2" />
@@ -54,7 +54,7 @@ export default function MyResults() {
 
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-bold text-foreground transition-colors duration-200">My Results</h1>
           {!historyError && (
@@ -113,11 +113,7 @@ export default function MyResults() {
                             {t?.title || `Test #${a.test_id}`}
                           </p>
                           <p className="text-xs mt-0.5 text-muted-foreground transition-colors duration-200">
-                            Score: {a.score?.toFixed(1)} / {a.total_marks} ·{' '}
-                            {
-                              // @ts-expect-error TODO(null-safety): submitted_at may be null; Date(null) displays the epoch date as before.
-                              new Date(a.submitted_at).toLocaleDateString('en-IN')
-                            }
+                            Score: {a.score?.toFixed(1)} / {a.total_marks} · {formatDateIN(a.submitted_at)}
                           </p>
                         </div>
                         <Button asChild size="sm" variant="ghost">

@@ -76,3 +76,22 @@ def test_result_html_path_skips_api_csp(monkeypatch):
 
     assert "content-security-policy" not in response.headers
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_docs_csp_skip_follows_enable_api_docs_not_frontend_url(monkeypatch):
+    client = TestClient(app)
+
+    monkeypatch.setattr(settings, "FRONTEND_URL", "http://localhost:5173")
+    monkeypatch.setattr(settings, "ENABLE_API_DOCS", False)
+    disabled_resp = client.get("/docs")
+    assert "content-security-policy" in disabled_resp.headers
+
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://gateprep.example.com")
+    monkeypatch.setattr(settings, "ENABLE_API_DOCS", True)
+    enabled_resp = client.get("/docs")
+    assert "content-security-policy" not in enabled_resp.headers
+
+
+def test_uploads_mount_disabled_by_default():
+    assert settings.ENABLE_LOCAL_UPLOADS is False
+    assert all(getattr(route, "path", None) != "/uploads" for route in app.routes)

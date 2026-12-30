@@ -11,8 +11,11 @@ import type {
   LogoutResponse,
   MeResponse,
   ResetPasswordResponse,
+  ChangePasswordRequest,
+  ChangePasswordResponse,
   BookmarkResponse,
   HistoryItem,
+  InProgressAttempt,
   LeaderboardResponse,
   MyAttempt,
   PersistedResult,
@@ -55,6 +58,7 @@ export const authAPI = {
   register: (data: RegisterRequest): Promise<ApiResponse<AuthUserResponse>> => api.post('/auth/register', data),
   login:    (data: LoginRequest): Promise<ApiResponse<AuthUserResponse>> => api.post('/auth/login', data),
   resetPassword: (data: ResetPasswordRequest): Promise<ApiResponse<ResetPasswordResponse>> => api.post('/auth/reset-password', data),
+  changePassword: (data: ChangePasswordRequest): Promise<ApiResponse<ChangePasswordResponse>> => api.post('/auth/change-password', data),
   logout:   (): Promise<ApiResponse<LogoutResponse>>     => api.post('/auth/logout'),
   me:       (): Promise<ApiResponse<MeResponse>>     => api.get('/auth/me'),
 }
@@ -92,6 +96,7 @@ export const testAPI = {
   downloadResultHtml: (attemptId: string | number): Promise<AxiosResponse<Blob>>               => api.get(`/tests/attempt/${attemptId}/result.html`, { responseType: 'blob' }),
   downloadPracticeResultHtml: (payload: PracticeResultHtmlRequest): Promise<AxiosResponse<Blob>> => api.post('/tests/practice/result.html', payload, { responseType: 'blob' }),
   getHistory:         (): Promise<ApiResponse<HistoryItem[]>>                        => api.get('/tests/my/history'),
+  getInProgress:      (): Promise<ApiResponse<InProgressAttempt[]>>                  => api.get('/tests/my/in-progress'),
   getLeaderboard:     (testId: string | number): Promise<ApiResponse<LeaderboardResponse>>                  => api.get(`/tests/${testId}/leaderboard`),
   getMyAttempts:      (testId: string | number): Promise<ApiResponse<MyAttempt[]>>                  => api.get(`/tests/${testId}/my-attempts`),
 }

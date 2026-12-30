@@ -26,27 +26,72 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+export const SESSION_HINT_KEY = 'gp_session_hint'
+
+// Only anonymous-entry public routes skip the boot /auth/me check when no client
+// session hint exists; protected routes and /pending always verify with the API.
+const PUBLIC_BOOT_PATHS = new Set([
+  '/',
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+])
+
+function readSessionHint(): boolean {
+  try {
+    return localStorage.getItem(SESSION_HINT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeSessionHint(): void {
+  try {
+    localStorage.setItem(SESSION_HINT_KEY, '1')
+  } catch {
+    // Ignore storage write failures when site storage is restricted.
+  }
+}
+
+function clearSessionHint(): void {
+  try {
+    localStorage.removeItem(SESSION_HINT_KEY)
+  } catch {
+    // Ignore storage write failures when site storage is restricted.
+  }
+}
+
+function shouldVerifySessionOnBoot(pathname: string): boolean {
+  return !PUBLIC_BOOT_PATHS.has(pathname) || readSessionHint()
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const [shouldCheckOnBoot] = useState<boolean>(() => shouldVerifySessionOnBoot(location.pathname))
   const [user, setUser] = useState<AuthUser | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState<boolean>(shouldCheckOnBoot)
   const [sessionExpired, setSessionExpired] = useState(false)
 
   useEffect(() => {
+    if (!shouldCheckOnBoot) return
     api.get<MeResponse>('/auth/me')
       .then(r => {
         setUser(r.data)
+        writeSessionHint()
         startTokenRefresh({ refreshNow: true })
       })
       .catch(() => {
         setUser(null)
+        clearSessionHint()
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [shouldCheckOnBoot])
 
   useEffect(() => {
     const handleUnauthorized = () => {
+      clearSessionHint()
       setSessionExpired(true)
     }
 
@@ -66,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role: userData.role,
       full_name: userData.full_name,
     }
+    writeSessionHint()
     setUser(u)
     setSessionExpired(false)
     startTokenRefresh()
@@ -74,6 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try { await api.post('/auth/logout') } catch (err) { console.error('Logout API error:', err) }
+    clearSessionHint()
     stopTokenRefresh()
     setUser(null)
     setSessionExpired(false)
@@ -82,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [navigate])
 
   const confirmSessionExpired = useCallback(() => {
+    clearSessionHint()
     stopTokenRefresh()
     setUser(null)
     setSessionExpired(false)

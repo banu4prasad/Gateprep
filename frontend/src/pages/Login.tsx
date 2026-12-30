@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ChangeEvent, FormEvent } from 'react'
+import type { ChangeEvent, SubmitEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { authAPI } from '../api/api'
@@ -23,12 +23,19 @@ export default function LoginPage() {
   const [form, setForm] = useState<LoginForm>({ email: '', password: '' })
   const [show, setShow] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [invalidFields, setInvalidFields] = useState<Partial<Record<keyof LoginForm, boolean>>>({})
 
-  const handle = (key: keyof LoginForm) => (event: ChangeEvent<HTMLInputElement>): void =>
+  const handle = (key: keyof LoginForm) => (event: ChangeEvent<HTMLInputElement>): void => {
     setForm(formState => ({ ...formState, [key]: event.target.value }))
+    setErrorMessage(null)
+    setInvalidFields(current => ({ ...current, [key]: false }))
+  }
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+  const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    setErrorMessage(null)
+    setInvalidFields({})
     setLoading(true)
     try {
       const res = await authAPI.login({ email: form.email, password: form.password })
@@ -42,6 +49,10 @@ export default function LoginPage() {
       const errMsg = hasResponse
         ? getApiErrorDetail(err) || 'Invalid email or password'
         : 'Network Error: Could not connect to the server.'
+      setErrorMessage(errMsg)
+      if (hasResponse) {
+        setInvalidFields({ email: true, password: true })
+      }
       toast.error(errMsg)
     } finally {
       setLoading(false)
@@ -61,7 +72,17 @@ export default function LoginPage() {
         </p>
       }
     >
-      <form onSubmit={submit} className="flex flex-col gap-6">
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        {errorMessage && (
+          <div
+            id="login-error"
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {errorMessage}
+          </div>
+        )}
+
         <div className="flex flex-col gap-2">
           <Label htmlFor="email" className="text-muted-foreground">Email address</Label>
           <Input
@@ -74,8 +95,9 @@ export default function LoginPage() {
             required
             value={form.email}
             onChange={handle('email')}
+            aria-invalid={Boolean(invalidFields.email)}
+            aria-describedby={invalidFields.email && errorMessage ? 'login-error' : undefined}
             placeholder="you@example.com"
-            autoFocus
             className="h-11 rounded-md bg-card px-4 text-sm shadow-sm"
           />
         </div>
@@ -96,7 +118,9 @@ export default function LoginPage() {
               required
               value={form.password}
               onChange={handle('password')}
-              placeholder="••••••••"
+              aria-invalid={Boolean(invalidFields.password)}
+              aria-describedby={invalidFields.password && errorMessage ? 'login-error' : undefined}
+              placeholder="Enter your password"
               className="h-11 rounded-md bg-card px-4 pr-11 text-sm shadow-sm"
             />
             <button
@@ -104,7 +128,7 @@ export default function LoginPage() {
               onClick={() => setShow(s => !s)}
               aria-label="Toggle password visibility"
               aria-pressed={show}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted-foreground transition-colors hover:text-primary"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-muted-foreground transition-colors hover:text-primary"
             >
               {show ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
             </button>
@@ -114,7 +138,7 @@ export default function LoginPage() {
         <Button
           type="submit"
           disabled={loading}
-          className="mt-2 h-11 w-full rounded-md px-5 gap-2 shadow-sm"
+          className="mt-1 h-11 w-full rounded-md px-5 gap-2 shadow-sm"
         >
           {loading ? <Spinner size={18} /> : <LogIn size={18} aria-hidden="true" />}
           {loading ? 'Signing in...' : 'Sign in'}

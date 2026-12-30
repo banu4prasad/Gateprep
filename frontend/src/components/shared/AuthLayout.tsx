@@ -53,8 +53,8 @@ export default function AuthLayout({ title, subtitle, children, footer }: AuthLa
       </aside>
 
       {/* Right form panel */}
-      <div className="flex-1 flex flex-col p-6">
-        <header className="flex items-center justify-between lg:justify-end mb-6 lg:mb-0">
+      <div className="flex-1 flex flex-col p-4 sm:p-6">
+        <header className="flex items-center justify-between lg:justify-end mb-4 sm:mb-6 lg:mb-0">
           <div className="flex items-center gap-2 lg:hidden">
             <Logo size="md" />
             <span className="font-bold text-lg text-foreground">GATEPrep</span>
@@ -62,14 +62,14 @@ export default function AuthLayout({ title, subtitle, children, footer }: AuthLa
           <ThemeToggle className="border border-border bg-card" />
         </header>
 
-        <main className="flex-1 flex items-center justify-center">
+        <main className="flex-1 flex items-start sm:items-center justify-center py-2 sm:py-6">
           <div className="w-full max-w-md animate-slide-up">
-            <p className="lg:hidden font-heading text-2xl font-bold leading-tight text-foreground mb-6">
+            <p className="lg:hidden font-heading text-xl sm:text-2xl font-bold leading-tight text-foreground mb-4 sm:mb-6">
               Crack GATE with <span className="text-primary">precision practice.</span>
             </p>
 
             <h1 className="text-2xl font-bold mb-1 text-foreground">{title}</h1>
-            <p className="text-sm mb-6 text-muted-foreground">{subtitle}</p>
+            <p className="text-sm mb-4 sm:mb-6 text-muted-foreground">{subtitle}</p>
 
             <Card className="border-border shadow-sm" style={cardStyle}>
               <CardContent>{children}</CardContent>

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import Layout from '../components/shared/Layout'
 import { fetcher } from '../api/api'
+import { formatDateIN } from '../utils/dateFormat'
 import type { LeaderboardEntry, LeaderboardResponse } from '../types/api'
 import useSWR from 'swr'
 import { Trophy, ArrowLeft, Medal, Crown, RotateCcw } from 'lucide-react'
@@ -24,18 +25,18 @@ interface MedalColor {
 const MEDAL_COLORS: Partial<Record<number, MedalColor>> = {
   1: {
     bg: 'bg-amber-500/10 border-amber-500/30 dark:bg-amber-500/15 dark:border-amber-500/40',
-    text: 'text-amber-600 dark:text-amber-400',
-    icon: <Crown size={18} className="text-amber-500" />,
+    text: 'text-warning-text',
+    icon: <Crown size={18} className="text-warning-text" aria-hidden="true" />,
   },
   2: {
     bg: 'bg-slate-500/10 border-slate-400/30 dark:bg-slate-400/10 dark:border-slate-400/30',
-    text: 'text-slate-600 dark:text-slate-300',
-    icon: <Medal size={18} className="text-slate-400" />,
+    text: 'text-slate-700 dark:text-slate-300',
+    icon: <Medal size={18} className="text-slate-600 dark:text-slate-300" aria-hidden="true" />,
   },
   3: {
     bg: 'bg-amber-700/10 border-amber-700/30 dark:bg-amber-700/15 dark:border-amber-700/40',
-    text: 'text-amber-700 dark:text-amber-500',
-    icon: <Medal size={18} className="text-amber-700 dark:text-amber-500" />,
+    text: 'text-amber-800 dark:text-amber-400',
+    icon: <Medal size={18} className="text-amber-800 dark:text-amber-400" aria-hidden="true" />,
   },
 }
 
@@ -50,14 +51,7 @@ export function getPodiumOrder<T>(entries: T[] = []): T[] {
 }
 
 export function formatLeaderboardDate(value: string | null | undefined): string {
-  if (!value) return '—'
-
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return '—'
-  }
-
-  return date.toLocaleDateString('en-IN')
+  return formatDateIN(value)
 }
 
 export function getPercentageTone(percentage: number): string {
@@ -69,7 +63,7 @@ export function getPercentageTone(percentage: number): string {
 function LeaderboardLoadingState() {
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-muted-foreground text-sm">
             <ArrowLeft size={15}/> Back to Tests
@@ -108,7 +102,7 @@ function LeaderboardNotFoundState() {
 function LeaderboardErrorState({ onRetry }: { onRetry: () => void }) {
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground text-sm w-fit">
           <ArrowLeft size={15} /> Back to Tests
         </Link>
@@ -321,7 +315,7 @@ export default function LeaderboardPage() {
 
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto flex flex-col gap-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 animate-fade-in">
         <div className="flex items-center justify-between">
           <Link to="/tests" className="flex items-center gap-1.5 text-muted-foreground hover:text-muted-foreground text-sm">
             <ArrowLeft size={15}/> Back to Tests
@@ -345,38 +339,40 @@ export default function LeaderboardPage() {
               <LeaderboardPodium entries={data.leaderboard} />
             )}
             <LeaderboardTable entries={data.leaderboard} />
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs text-muted-foreground">
-                {`Showing ${offset + 1}–${Math.min(
-                  offset + data.leaderboard.length,
-                  data.total_participants
-                )} of ${data.total_participants}`}
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={offset === 0}
-                  onClick={() => setPageState({
-                    testId,
-                    offset: Math.max(0, offset - LEADERBOARD_PAGE_SIZE),
-                  })}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={offset + data.leaderboard.length >= data.total_participants}
-                  onClick={() => setPageState({
-                    testId,
-                    offset: offset + LEADERBOARD_PAGE_SIZE,
-                  })}
-                >
-                  Next
-                </Button>
+            {(data.total_participants > LEADERBOARD_PAGE_SIZE || offset > 0) && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">
+                  {`Showing ${offset + 1}–${Math.min(
+                    offset + data.leaderboard.length,
+                    data.total_participants
+                  )} of ${data.total_participants}`}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={offset === 0}
+                    onClick={() => setPageState({
+                      testId,
+                      offset: Math.max(0, offset - LEADERBOARD_PAGE_SIZE),
+                    })}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={offset + data.leaderboard.length >= data.total_participants}
+                    onClick={() => setPageState({
+                      testId,
+                      offset: offset + LEADERBOARD_PAGE_SIZE,
+                    })}
+                  >
+                    Next
+                  </Button>
+                </div>
               </div>
-            </div>
+            )}
             <p className="text-center text-muted-foreground text-xs">
               Only first attempts count toward rankings. Reattempts are for practice only.
             </p>

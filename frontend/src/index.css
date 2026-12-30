@@ -46,17 +46,17 @@
   --color-slate-950: #020818;
 
   /* Custom animations */
-  --animate-fade-in: fadeIn 0.4s ease forwards;
-  --animate-slide-up: slideUp 0.4s ease forwards;
+  --animate-fade-in: fadeIn 0.16s ease-out forwards;
+  --animate-slide-up: slideUp 0.18s ease-out forwards;
   --animate-pulse-slow: pulse 3s ease-in-out infinite;
 
   @keyframes fadeIn {
-    from { opacity: 0; }
+    from { opacity: 0.92; }
     to { opacity: 1; }
   }
 
   @keyframes slideUp {
-    from { opacity: 0; transform: translateY(16px); }
+    from { opacity: 0.92; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }
   }
 }
@@ -84,28 +84,17 @@
     --info-text: #38bdf8;
     --marked-text: #a78bfa;
     --accent-indigo: #4f46e5;
-    /* Semantic mappings for Tailwind utility classes */
-    --color-primary: #38bdf8;
-    --color-bg: #1a1a2e;
-    --color-bg-secondary: #0f3460;
-    --color-text-base: #e2e8f0;
-    --color-text-muted: #94a3b8;
-
-    /* MD3 + shadcn — dark values here */
-    --md-sys-color-primary: #38bdf8;
-    --md-sys-color-on-primary: #020818;
     --primary-hover: #7dd3fc;
-    --md-sys-color-surface: #1a1a2e;
-    --md-sys-color-on-surface: #e2e8f0;
 
-    --background: var(--md-sys-color-surface);
-    --foreground: var(--md-sys-color-on-surface);
+    /* shadcn semantic aliases */
+    --background: var(--bg);
+    --foreground: var(--text);
     --card: var(--bg-card);
     --card-foreground: var(--text);
     --popover: var(--bg-card);
     --popover-foreground: var(--text);
-    --primary: var(--md-sys-color-primary);
-    --primary-foreground: var(--md-sys-color-on-primary);
+    --primary: var(--brand);
+    --primary-foreground: #020818;
     
     --secondary: #1e293b;
     --secondary-foreground: var(--text);
@@ -130,7 +119,7 @@
     --sidebar: var(--sidebar-bg);
     --sidebar-foreground: var(--text);
     --sidebar-primary: var(--brand);
-    --sidebar-primary-foreground: var(--md-sys-color-on-primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
     --sidebar-accent: #1e293b;
     --sidebar-accent-foreground: var(--text);
     --sidebar-border: var(--border);
@@ -157,28 +146,17 @@
     --info-text: #0369a1;
     --marked-text: #7e22ce;
     --accent-indigo: #4f46e5;
-    /* Semantic mappings for Tailwind utility classes */
-    --color-primary: #0369a1;
-    --color-bg: #f8fafc;
-    --color-bg-secondary: #e6f1fb;
-    --color-text-base: #0f172a;
-    --color-text-muted: #475569;
-
-    /* MD3 + shadcn — light values here */
-    --md-sys-color-primary: #0369a1;
-    --md-sys-color-on-primary: #ffffff;
     --primary-hover: #075985;
-    --md-sys-color-surface: #f8fafc;
-    --md-sys-color-on-surface: #0f172a;
 
-    --background: var(--md-sys-color-surface);
-    --foreground: var(--md-sys-color-on-surface);
+    /* shadcn semantic aliases */
+    --background: var(--bg);
+    --foreground: var(--text);
     --card: var(--bg-card);
     --card-foreground: var(--text);
     --popover: var(--bg-card);
     --popover-foreground: var(--text);
-    --primary: var(--md-sys-color-primary);
-    --primary-foreground: var(--md-sys-color-on-primary);
+    --primary: var(--brand);
+    --primary-foreground: #ffffff;
     
     --secondary: var(--bg-panel);
     --secondary-foreground: var(--text);
@@ -203,7 +181,7 @@
     --sidebar: var(--bg-panel);
     --sidebar-foreground: var(--text);
     --sidebar-primary: var(--brand);
-    --sidebar-primary-foreground: var(--md-sys-color-on-primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
     --sidebar-accent: color-mix(in srgb, var(--bg-panel) 70%, var(--brand) 8%);
     --sidebar-accent-foreground: var(--text);
     --sidebar-border: oklch(0.922 0 0);
@@ -457,17 +435,29 @@
   }
 
   /* Animations */
-  .animate-fade-in { animation: fadeIn 0.3s ease forwards; }
-  .animate-slide-up { animation: slideUp 0.3s ease forwards; }
+  .animate-fade-in { animation: fadeIn 0.16s ease-out forwards; }
+  .animate-slide-up { animation: slideUp 0.18s ease-out forwards; }
 }
 
 /* ── Keyframes ─────────────────────────────────────────────────── */
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes slideUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes timerPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
 @keyframes slideInRight { from { transform: translateX(100%); } to { transform: translateX(0); } }
 .timer-critical { animation: timerPulse 1s ease-in-out infinite; }
 .animate-slide-in-right { animation: slideInRight 0.25s ease-out forwards; }
+
+/* Shared admin layout helpers */
+.modal-backdrop-blur {
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(4px);
+}
+.admin-filter-tabs {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+.admin-panel-btn {
+  background: var(--bg-panel);
+  color: var(--text);
+}
 
 /* ── Utility overrides ─────────────────────────────────────────── */
 .theme-text { color: var(--text); }
@@ -671,4 +661,25 @@
 :root.theme-switching *::before,
 :root.theme-switching *::after {
   transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-fade-in,
+  .animate-slide-up,
+  .animate-slide-in-right,
+  .timer-critical {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

@@ -45,12 +45,26 @@ describe('sentry loader', () => {
     expect(client.captureReactError).not.toHaveBeenCalled()
   })
 
-  it('starts immediately when the page has already loaded', async () => {
-    const { sentry } = await loadModules()
+  it('starts via idle scheduling when the page has already loaded', async () => {
+    const scheduled: Array<() => void> = []
+    const ricMock = vi.fn((cb: () => void) => {
+      scheduled.push(cb)
+      return 1
+    })
+    Object.defineProperty(window, 'requestIdleCallback', { value: ricMock, configurable: true, writable: true })
 
-    sentry.initSentry()
+    try {
+      const { sentry } = await loadModules()
+      sentry.initSentry()
 
-    await vi.waitFor(() => expect(client.startSentry).toHaveBeenCalledWith(DSN))
+      expect(ricMock).toHaveBeenCalledWith(expect.any(Function), { timeout: 2000 })
+      expect(client.startSentry).not.toHaveBeenCalled()
+
+      scheduled[0]()
+      await vi.waitFor(() => expect(client.startSentry).toHaveBeenCalledWith(DSN))
+    } finally {
+      Reflect.deleteProperty(window, 'requestIdleCallback')
+    }
   })
 
   it('waits for the load event before starting', async () => {

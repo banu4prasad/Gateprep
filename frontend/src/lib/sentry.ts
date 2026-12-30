@@ -39,13 +39,21 @@ function loadSentry(): Promise<SentryClient | null> {
 export function initSentry(): void {
   if (!import.meta.env.VITE_SENTRY_DSN) return
 
-  const start = () => {
-    void loadSentry()
+  const scheduleLoad = () => {
+    const run = () => {
+      void loadSentry()
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 2000 })
+      return
+    }
+    window.setTimeout(run, 200)
   }
+
   if (document.readyState === 'complete') {
-    start()
+    scheduleLoad()
   } else {
-    window.addEventListener('load', start, { once: true })
+    window.addEventListener('load', scheduleLoad, { once: true })
   }
 }
 

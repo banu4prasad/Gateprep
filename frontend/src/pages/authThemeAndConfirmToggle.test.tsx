@@ -24,6 +24,7 @@ const sampleTest: TestDetail = {
   series_id: null,
   created_at: '2026-01-01T00:00:00Z',
   test_type: 'full_length',
+  max_attempts: 6,
 }
 
 beforeEach(() => {

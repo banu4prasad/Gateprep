@@ -39,6 +39,7 @@ class DetailResponse(BaseModel):
     series_id: int | None
     created_at: LegacyDatetime
     test_type: str | None
+    max_attempts: int
 
 
 class HistoryResponse(BaseModel):
@@ -51,6 +52,18 @@ class HistoryResponse(BaseModel):
     total_marks: int | float | None
     tab_violations: int
     fullscreen_violations: int
+
+
+class InProgressAttemptResponse(BaseModel):
+    attempt_id: int
+    test_id: int
+    test_title: str
+    started_at: LegacyDatetime
+    expires_at: LegacyDatetime
+    duration_minutes: int
+    question_count: int
+    answered_count: int
+    is_practice: bool
 
 
 class MyAttemptResponse(BaseModel):

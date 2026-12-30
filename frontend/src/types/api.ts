@@ -85,6 +85,8 @@ export interface AdminTestResponse {
 export type LoginRequest = components['schemas']['LoginRequest']
 export type RegisterRequest = components['schemas']['RegisterRequest']
 export type ResetPasswordRequest = components['schemas']['ResetPasswordRequest']
+export type ChangePasswordRequest = components['schemas']['ChangePasswordRequest']
+export type ChangePasswordResponse = components['schemas']['ChangePasswordResponse']
 export type AuthUserResponse = components['schemas']['AuthUserResponse']
 export type RoleUpdate = components['schemas']['RoleUpdate']
 // Pydantic lax mode (schemas.py:15-24, int = Field(180, gt=0)) coerces numeric strings; the create form sends the input value (number default, string after editing, '' when cleared -> 422)
@@ -174,6 +176,8 @@ export type PracticeResult = Omit<
 export type SubmitResult = SubmittedAttempt | PracticeResult
 
 export type HistoryItem = components['schemas']['HistoryResponse']
+
+export type InProgressAttempt = components['schemas']['InProgressAttemptResponse']
 
 export type MyAttempt = components['schemas']['MyAttemptResponse']
 

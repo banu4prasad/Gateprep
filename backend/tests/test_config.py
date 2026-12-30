@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.exc import ArgumentError
 
 import app.main as main_module
@@ -112,3 +113,36 @@ def test_short_proxy_shared_secret_logs_startup_warning(caplog):
     assert "32" in warnings[0]
     assert "rotated" in warnings[0]
     assert short_secret not in warnings[0]
+
+
+def _base_settings_kwargs() -> dict:
+    return {
+        "DATABASE_URL": "sqlite:///:memory:",
+        "SECRET_KEY": "x" * 32,
+        "AUTH_COOKIE_SECURE": True,
+        "AUTH_COOKIE_SAMESITE": "none",
+    }
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"ALGORITHM": "none"},
+        {"ALGORITHM": "RS256"},
+        {"AUTH_COOKIE_SAMESITE": "invalid"},
+        {"AUTH_COOKIE_SAMESITE": "none", "AUTH_COOKIE_SECURE": False},
+        {"SENTRY_ENVIRONMENT": "   "},
+        {"ACCESS_TOKEN_EXPIRE_MINUTES": 0},
+        {"ACCESS_TOKEN_EXPIRE_MINUTES": 1441},
+        {"PASSWORD_RESET_EXPIRE_MINUTES": 4},
+        {"PASSWORD_RESET_EXPIRE_MINUTES": 61},
+        {"DB_POOL_SIZE": 0},
+        {"DB_MAX_OVERFLOW": -1},
+        {"SENTRY_TRACES_SAMPLE_RATE": 1.5},
+    ],
+)
+def test_settings_rejects_invalid_security_values(override):
+    kwargs = _base_settings_kwargs()
+    kwargs.update(override)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **kwargs)

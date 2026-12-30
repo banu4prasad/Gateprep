@@ -11,10 +11,16 @@ const ThemeContext = createContext<ThemeContextValue | null>(null)
 function readStoredTheme(): Theme {
   try {
     const stored = localStorage.getItem('theme')
-    return stored === 'light' || stored === 'dark' ? stored : 'dark'
+    if (stored === 'light' || stored === 'dark') return stored
   } catch {
-    return 'dark'
+    // Ignore storage read failures when site storage is restricted.
   }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(prefers-color-scheme: light)').matches) {
+      return 'light'
+    }
+  }
+  return 'dark'
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {

@@ -184,12 +184,12 @@ describe('TestSidebar section rendering', () => {
       />
     )
 
-    const q1Unanswered = screen.getByRole('button', { name: '1' })
+    const q1Unanswered = screen.getByRole('button', { name: 'Question 1, not answered, current' })
     expect(q1Unanswered).toHaveClass('q-dot', 'q-dot-not-answered', 'q-dot-active')
     expect(q1Unanswered).not.toHaveClass('q-dot-answered')
     expect(q1Unanswered).toHaveAttribute('aria-current', 'step')
 
-    const q2NotVisited = screen.getByRole('button', { name: '2' })
+    const q2NotVisited = screen.getByRole('button', { name: 'Question 2, not visited' })
     expect(q2NotVisited).toHaveClass('q-dot', 'q-dot-not-visited')
     expect(q2NotVisited).not.toHaveClass('q-dot-active')
     expect(q2NotVisited).not.toHaveAttribute('aria-current')
@@ -212,11 +212,11 @@ describe('TestSidebar section rendering', () => {
       />
     )
 
-    const q1Answered = screen.getByRole('button', { name: '1' })
+    const q1Answered = screen.getByRole('button', { name: 'Question 1, answered' })
     expect(q1Answered).toHaveClass('q-dot-answered')
     expect(q1Answered).not.toHaveClass('q-dot-active')
 
-    const q2MarkedActive = screen.getByRole('button', { name: '2' })
+    const q2MarkedActive = screen.getByRole('button', { name: 'Question 2, marked for review, current' })
     expect(q2MarkedActive).toHaveClass('q-dot-marked', 'q-dot-active')
     expect(q2MarkedActive).not.toHaveClass('q-dot-answered')
 
@@ -238,9 +238,9 @@ describe('TestSidebar section rendering', () => {
       />
     )
 
-    const q1AnsweredActive = screen.getByRole('button', { name: '1' })
+    const q1AnsweredActive = screen.getByRole('button', { name: 'Question 1, answered, current' })
     expect(q1AnsweredActive).toHaveClass('q-dot-answered', 'q-dot-active')
-    expect(screen.getByRole('button', { name: '2' })).toHaveClass('q-dot-marked')
+    expect(screen.getByRole('button', { name: 'Question 2, marked for review' })).toHaveClass('q-dot-marked')
   })
 
   it('paints an answered-but-unvisited question as answered rather than not-visited', () => {
@@ -262,7 +262,7 @@ describe('TestSidebar section rendering', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: '3' })).toHaveClass('q-dot-answered')
-    expect(screen.getByRole('button', { name: '3' })).not.toHaveClass('q-dot-not-visited')
+    expect(screen.getByRole('button', { name: 'Question 3, answered' })).toHaveClass('q-dot-answered')
+    expect(screen.getByRole('button', { name: 'Question 3, answered' })).not.toHaveClass('q-dot-not-visited')
   })
 })

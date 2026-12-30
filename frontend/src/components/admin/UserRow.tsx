@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { TableRow, TableCell } from '@/components/ui/table'
 import { ROLE_STYLE, ROLE_ACTION_STYLE, USER_STATUS_STYLE } from './roleStyles'
+import { formatDateIN } from '@/utils/dateFormat'
 import type { ManagedAdminUser, AdminRole } from './roleStyles'
 import type { ReactElement } from 'react'
 
@@ -37,7 +38,7 @@ export default memo(function UserRow({ user: u, updating, onChangeRole, onToggle
         </Badge>
       </TableCell>
       <TableCell className="px-5 py-4 text-muted-foreground">
-        {new Date(u.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatDateIN(u.created_at)}
       </TableCell>
       <TableCell className="px-5 py-4">
         <div className="flex items-center gap-2">

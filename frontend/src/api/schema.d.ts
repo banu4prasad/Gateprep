@@ -200,6 +200,26 @@ export interface paths {
         patch: operations["update_status_admin_users__user_id__status_patch"];
         trace?: never;
     };
+    "/auth/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Password
+         * @description Change the signed-in user's password and rotate their active session.
+         */
+        post: operations["change_password_auth_change_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -517,6 +537,26 @@ export interface paths {
         };
         /** My History */
         get: operations["my_history_tests_my_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tests/my/in-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My In Progress Attempts
+         * @description Return active, unexpired in-progress attempts for the current user.
+         */
+        get: operations["my_in_progress_attempts_tests_my_in_progress_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -936,6 +976,24 @@ export interface components {
             /** Total Marks */
             total_marks: number;
         };
+        /** ChangePasswordRequest */
+        ChangePasswordRequest: {
+            /**
+             * Current Password
+             * @description Maximum 72 UTF-8 bytes for bcrypt compatibility.
+             */
+            current_password: string;
+            /**
+             * New Password
+             * @description Maximum 72 UTF-8 bytes for bcrypt compatibility.
+             */
+            new_password: string;
+        };
+        /** ChangePasswordResponse */
+        ChangePasswordResponse: {
+            /** Message */
+            message: string;
+        };
         /** DetailResponse */
         DetailResponse: {
             /** Created At */
@@ -946,6 +1004,8 @@ export interface components {
             duration_minutes: number;
             /** Id */
             id: number;
+            /** Max Attempts */
+            max_attempts: number;
             /** Question Count */
             question_count: number;
             /** Series Id */
@@ -981,6 +1041,27 @@ export interface components {
             test_id: number;
             /** Total Marks */
             total_marks: number | null;
+        };
+        /** InProgressAttemptResponse */
+        InProgressAttemptResponse: {
+            /** Answered Count */
+            answered_count: number;
+            /** Attempt Id */
+            attempt_id: number;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Expires At */
+            expires_at: string;
+            /** Is Practice */
+            is_practice: boolean;
+            /** Question Count */
+            question_count: number;
+            /** Started At */
+            started_at: string;
+            /** Test Id */
+            test_id: number;
+            /** Test Title */
+            test_title: string;
         };
         /** LeaderboardEntryResponse */
         LeaderboardEntryResponse: {
@@ -2143,6 +2224,39 @@ export interface operations {
             };
         };
     };
+    change_password_auth_change_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePasswordResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_auth_login_post: {
         parameters: {
             query?: never;
@@ -2645,6 +2759,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryResponse"][];
+                };
+            };
+        };
+    };
+    my_in_progress_attempts_tests_my_in_progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InProgressAttemptResponse"][];
                 };
             };
         };

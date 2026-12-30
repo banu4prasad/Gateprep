@@ -33,6 +33,14 @@ export interface TestSidebarProps {
   onToggleCollapse?: () => void
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  answered: 'answered',
+  'not-answered': 'not answered',
+  'not-visited': 'not visited',
+  marked: 'marked for review',
+  'answered-marked': 'answered and marked for review',
+}
+
 export default function TestSidebar({
   answered,
   answers,
@@ -89,13 +97,13 @@ export default function TestSidebar({
 
       <div className="p-2 border-b space-y-1.5 border-border">
         {[
-          ['q-dot-answered', `Answered (${answered})`],
-          ['q-dot-not-answered', `Not Answered (${notAnswered})`],
-          ['q-dot-not-visited', `Not Visited (${notVisited})`],
-          ['q-dot-marked', `Marked (${marked.size})`],
-        ].map(([cls, label]) => (
+          ['q-dot-answered', '✓', `Answered (${answered})`],
+          ['q-dot-not-answered', '!', `Not Answered (${notAnswered})`],
+          ['q-dot-not-visited', '○', `Not Visited (${notVisited})`],
+          ['q-dot-marked', '★', `Marked (${marked.size})`],
+        ].map(([cls, symbol, label]) => (
           <div key={label} className="flex items-center gap-2">
-            <div className={`q-dot w-6 h-6 text-[9px] ${cls}`} />
+            <div className={`q-dot w-6 h-6 text-[10px] ${cls}`} aria-hidden="true">{symbol}</div>
             <span className="text-xs text-muted-foreground">{label}</span>
           </div>
         ))}
@@ -119,12 +127,14 @@ export default function TestSidebar({
               const status = !visited.has(question.id) && !isCurrent && !answers[question.id]
                 ? 'not-visited'
                 : getQStatus(String(question.id), answerMap, markedIds)
+              const statusLabel = STATUS_LABELS[status] || 'not visited'
               return (
                 <button
                   key={question.id}
                   type="button"
                   onClick={() => onQuestionSelect(questionIndex)}
                   aria-current={isCurrent ? 'step' : undefined}
+                  aria-label={`Question ${questionIndex + 1}, ${statusLabel}${isCurrent ? ', current' : ''}`}
                   className={clsx(
                     STATUS_CLASS[status] || STATUS_CLASS['not-visited'],
                     isCurrent && ACTIVE_QUESTION_CLASS,

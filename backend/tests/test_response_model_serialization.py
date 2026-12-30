@@ -76,6 +76,7 @@ def _payloads() -> list[tuple[type, object]]:
                 "series_id": None,
                 "created_at": naive,
                 "test_type": None,
+                "max_attempts": 6,
             },
         ),
         (

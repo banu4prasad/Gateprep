@@ -25,6 +25,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  Reflect.deleteProperty(window, 'matchMedia')
 })
 
 describe('ThemeProvider', () => {
@@ -34,6 +35,27 @@ describe('ThemeProvider', () => {
     expect(screen.getByTestId('theme').textContent).toBe('dark')
     expect(localStorage.getItem('theme')).toBe('dark')
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+  })
+
+  it('respects OS prefers-color-scheme light on first visit when no theme is stored', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(prefers-color-scheme: light)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    })
+
+    render(
+      <ThemeProvider>
+        <ThemeConsumer />
+      </ThemeProvider>,
+    )
+
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
   })
 
   it('restores saved theme from localStorage', () => {

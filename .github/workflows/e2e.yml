@@ -37,7 +37,7 @@ jobs:
 
       - name: Check TypeScript suppressions
         env:
-          TS_SUPPRESSION_BUDGET: 16
+          TS_SUPPRESSION_BUDGET: 15
         run: |
           count=$(grep -rn "@ts-expect-error" frontend/src --include='*.ts' --include='*.tsx' | wc -l)
           test "$count" -le "$TS_SUPPRESSION_BUDGET"
@@ -186,7 +186,6 @@ jobs:
   frontend-audit:
     timeout-minutes: 10
     runs-on: ubuntu-latest
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

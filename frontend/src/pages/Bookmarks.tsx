@@ -17,19 +17,13 @@ import Spinner from '../components/shared/Spinner'
 import ErrorState from '../components/shared/ErrorState'
 import MathText from '../components/shared/MathText'
 import OptionImage from '../components/test/OptionImage'
+import { QUESTION_TYPE_BADGE } from '../utils/badgeStyles'
 import clsx from 'clsx'
 
 // --- Helpers (pure, no complexity cost) ---
 
-const QUESTION_TYPE_CLASS: Record<string, string> = {
-  mcq: 'bg-sky-500/10 text-sky-600 border-sky-500/20 dark:text-sky-400',
-  msq: 'bg-amber-500/10 text-amber-600 border-amber-500/20 dark:text-amber-400',
-  nat: 'bg-green-500/10 text-green-600 border-green-500/20 dark:text-green-400',
-  default: 'bg-muted text-muted-foreground border-border',
-}
-
 function typeClass(questionType: string): string {
-  return QUESTION_TYPE_CLASS[questionType] ?? QUESTION_TYPE_CLASS.default
+  return QUESTION_TYPE_BADGE[questionType] ?? QUESTION_TYPE_BADGE.default
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D']
@@ -268,14 +262,16 @@ function BookmarkCard({ bm, onRemove }: BookmarkCardProps) {
 
 // --- Extracted: pure filter predicate (testable in isolation) ---
 
-function matchesBookmark(b: BookmarkItem, search: string, subject: string): boolean {
+function matchesBookmark(b: BookmarkItem, search: string, subject: string, testTitle: string): boolean {
   if (subject !== 'all' && b.subject !== subject) return false
+  if (testTitle !== 'all' && b.test_title !== testTitle) return false
   if (!search) return true
   const q = search.toLowerCase()
   return (
     b.question_text?.toLowerCase().includes(q) ||
     (b.note || '').toLowerCase().includes(q) ||
-    (b.subject || '').toLowerCase().includes(q)
+    (b.subject || '').toLowerCase().includes(q) ||
+    (b.test_title || '').toLowerCase().includes(q)
   )
 }
 
@@ -353,6 +349,7 @@ export default function BookmarksPage() {
   const bookmarks = bookmarksData || []
   const [search, setSearch] = useState('')
   const [filterSubject, setFilterSubject] = useState('all')
+  const [filterTest, setFilterTest] = useState('all')
 
   const onRemove = (questionId: number) => {
     mutate(bookmarks.filter(b => b.question_id !== questionId), false)
@@ -365,14 +362,15 @@ export default function BookmarksPage() {
   }
 
   const subjects = ['all', ...new Set(bookmarks.map(b => b.subject).filter((subject): subject is string => Boolean(subject)))]
-  const filtered = bookmarks.filter(b => matchesBookmark(b, search, filterSubject))
+  const testTitles = ['all', ...new Set(bookmarks.map(b => b.test_title).filter((title): title is string => Boolean(title)))]
+  const filtered = bookmarks.filter(b => matchesBookmark(b, search, filterSubject, filterTest))
 
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
+      <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3 transition-colors duration-200">
-            <Bookmark size={26} className="text-primary" /> Bookmarks
+            <Bookmark size={26} className="text-primary" aria-hidden="true" /> Bookmarks
           </h1>
           {loading ? (
             <div className="h-4 w-32 bg-muted rounded animate-pulse mt-2" aria-label="Loading bookmark count" />
@@ -386,9 +384,9 @@ export default function BookmarksPage() {
         {!loading && !error && bookmarks.length > 0 && (
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <Input id="bookmarks-search" name="bookmarksSearch" value={search} onChange={e => setSearch(e.target.value)} autoComplete="off"
-                placeholder="Search questions or notes..."
+                placeholder="Search questions, tests, or notes..."
                 className="h-9 pl-10 text-sm bg-[var(--bg-card)]" />
             </div>
             {subjects.length > 1 && (
@@ -398,7 +396,17 @@ export default function BookmarksPage() {
                 value={filterSubject}
                 onChange={val => setFilterSubject(val)}
                 options={subjects.map(s => ({ value: s, label: s === 'all' ? 'All subjects' : s }))}
-                triggerClassName="h-9 w-full sm:w-40 bg-[var(--bg-card)]"
+                triggerClassName="h-9 w-full sm:w-44 bg-[var(--bg-card)]"
+              />
+            )}
+            {testTitles.length > 1 && (
+              <CustomSelect
+                id="bookmarks-test"
+                name="bookmarksTest"
+                value={filterTest}
+                onChange={val => setFilterTest(val)}
+                options={testTitles.map(t => ({ value: t, label: t === 'all' ? 'All tests' : t }))}
+                triggerClassName="h-9 w-full sm:w-48 bg-[var(--bg-card)]"
               />
             )}
           </div>

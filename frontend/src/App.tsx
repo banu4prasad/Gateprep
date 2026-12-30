@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { SWRConfig } from 'swr'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
 import { ProtectedRoute, GuestRoute, HomeRedirect } from './components/shared/ProtectedRoute'
 import { preloadKatex } from './components/shared/katexLoader'
+import { getRouteTitle, useDocumentTitle } from './hooks/useDocumentTitle'
 import Spinner from './components/shared/Spinner'
 import Dashboard from './pages/Dashboard'
 const LoginPage      = lazy(() => import('./pages/Login'))
@@ -12,6 +13,7 @@ const RegisterPage   = lazy(() => import('./pages/Register'))
 const ForgotPassword   = lazy(() => import('./pages/ForgotPassword'))
 const ResetPassword    = lazy(() => import('./pages/ResetPassword'))
 const PendingPage      = lazy(() => import('./pages/Pending'))
+const SettingsPage     = lazy(() => import('./pages/Settings'))
 const NotFoundPage     = lazy(() => import('./pages/NotFound'))
 
 
@@ -59,11 +61,18 @@ function KatexPreloader(): null {
   return null
 }
 
+function RouteTitleManager(): null {
+  const { pathname } = useLocation()
+  useDocumentTitle(getRouteTitle(pathname))
+  return null
+}
+
 export default function App() {
   return (
     <SWRConfig value={SWR_DEFAULTS}>
     <ThemeProvider>
       <AuthProvider>
+        <RouteTitleManager />
         <KatexPreloader />
         <Suspense fallback={
           <div className="min-h-screen" style={{ background: 'var(--bg)' }}>
@@ -82,6 +91,7 @@ export default function App() {
             <Route path="/forgot-password" element={<GuestRoute><ForgotPassword /></GuestRoute>} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/pending"  element={<ProtectedRoute><PendingPage /></ProtectedRoute>} />
+            <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
 
             {/* Admin */}
             <Route path="/admin"                   element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
